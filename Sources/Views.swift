@@ -103,7 +103,11 @@ struct AgyView: View {
             HStack {
                 Pill(status: store.agyStatus)
                 Spacer()
-                Text(a.running ? "Current run" : "Last run").foregroundColor(Theme.muted)
+                Text(a.running ? "Current run"
+                     : (run != nil || a.logModified != nil
+                        ? "Idle, last run \(Fmt.time(run?.modified ?? a.logModified))"
+                        : "No recent run"))
+                    .foregroundColor(Theme.muted)
             }
             if a.running {
                 Row("Started", Fmt.time(a.log.runStart))

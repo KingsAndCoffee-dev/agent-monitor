@@ -32,11 +32,16 @@ enum SelfTest {
               Parse.agyLog(l1 + l2 + l1, truncated: false).ended)
         let next = Parse.agyLog(l1 + l2 + l3, truncated: false)
         check("log new run", !next.ended && next.model == nil && next.runStart != nil)
+        let mon = "I1203 13:16:33.241536    5784 llm_monitor.go:861] LLM Monitor x: Calling LLM (model: gemini-4-hydrogen-sonar)\n"
+        check("monitor model ignored", Parse.agyLog(mon, truncated: false).model == nil)
+        check("agent model kept", Parse.agyLog(mon + "using gemini-2.5-pro today\n", truncated: false).model == "gemini-2.5-pro")
         check("log truncated start unknown", Parse.agyLog("partial\n" + l1, truncated: true).runStart == nil)
         check("daemon log masked", Parse.lastLine("a\nAuthenticated as x.y+z@mail.example.com\n")
               == "Authenticated as [email hidden]")
         check("encoded email masked", !Parse.maskEmails("u=bob%40example.com").contains("bob"))
         check("daemon state", Parse.daemonState("Logs: /x\nDaemon state = active\nInstance name: secret") == "active")
+        check("daemon state last line wins",
+              Parse.daemonState("Daemon state = not running\nDaemon state = active\n") == "active")
         check("daemon state missing", Parse.daemonState("Logs: /x") == nil)
 
         let claude = Parse.claudeRun(Data(#"""

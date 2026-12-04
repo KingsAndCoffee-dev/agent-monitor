@@ -39,7 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let defaults = UserDefaults.standard
     private let frameName = "AgentMonitorPanel"     // AppKit saves this frame in UserDefaults
     static let showNote = Notification.Name("local.agentmonitor.show")
-    private let panelSize = NSSize(width: 340, height: 300)
+    private let defaultSize = NSSize(width: 340, height: 360)
+    private let minPanel = NSSize(width: 320, height: 260)
+    private let maxPanel = NSSize(width: 720, height: 900)
     private var panel: MonitorPanel!
     private var statusItem: NSStatusItem!
     private var shownStatus: RunStatus?
@@ -67,10 +69,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func makePanel() {
-        let size = panelSize
+        let size = defaultSize
+        // Titled + a transparent title bar keeps native edge-resize, without
+        // traffic lights (we already have close and pin in the header).
         let p = MonitorPanel(contentRect: NSRect(origin: .zero, size: size),
-                             styleMask: [.borderless, .nonactivatingPanel],
+                             styleMask: [.titled, .fullSizeContentView, .resizable, .nonactivatingPanel],
                              backing: .buffered, defer: false)
+        p.titleVisibility = .hidden
+        p.titlebarAppearsTransparent = true
+        p.standardWindowButton(.closeButton)?.isHidden = true
+        p.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        p.standardWindowButton(.zoomButton)?.isHidden = true
+        p.minSize = minPanel
+        p.maxSize = maxPanel
         p.title = "Agent Monitor"
         p.isOpaque = false
         p.backgroundColor = .clear
@@ -93,8 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // as the content view and then calling setFrame/setContentSize during its
         // first layout is what logged layoutSubtreeIfNeeded recursion.
         var frame = NSRect(origin: .zero, size: size)
-        if p.setFrameUsingName(frameName) { frame.origin = p.frame.origin }
-        frame.size = size
+        if p.setFrameUsingName(frameName) { frame = p.frame }
         p.setFrame(clamp(frame), display: false)
 
         let host = HostView(rootView: RootView(store: store, panel: state))
@@ -113,10 +123,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// display that is now asleep or unplugged, so the app looks like it died.
     private func clamp(_ frame: NSRect) -> NSRect {
         var frame = frame
-        frame.size = panelSize
-        if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) { return frame }
-        let v = NSScreen.main?.visibleFrame ?? NSRect(x: 80, y: 80, width: panelSize.width + 32, height: panelSize.height + 32)
-        frame.origin = NSPoint(x: v.maxX - panelSize.width - 16, y: v.maxY - panelSize.height - 16)
+        let v = NSScreen.screens.first(where: { $0.visibleFrame.intersects(frame) })?.visibleFrame
+            ?? NSScreen.main?.visibleFrame
+            ?? NSRect(x: 80, y: 80, width: defaultSize.width + 32, height: defaultSize.height + 32)
+        let maxW = min(maxPanel.width, max(minPanel.width, v.width - 16))
+        let maxH = min(maxPanel.height, max(minPanel.height, v.height - 16))
+        frame.size.width = min(max(frame.size.width, minPanel.width), maxW)
+        frame.size.height = min(max(frame.size.height, minPanel.height), maxH)
+        if frame.maxX > v.maxX { frame.origin.x = v.maxX - frame.width }
+        if frame.maxY > v.maxY { frame.origin.y = v.maxY - frame.height }
+        if frame.minX < v.minX { frame.origin.x = v.minX }
+        if frame.minY < v.minY { frame.origin.y = v.minY }
         return frame
     }
 

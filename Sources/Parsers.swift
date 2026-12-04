@@ -159,7 +159,10 @@ enum Parse {
                 }
             }
             if line.contains("Language server shutting down") { log.ended = true }
-            if let m = modelRE.firstMatch(in: line, range: range), let r = Range(m.range, in: line) {
+            // Skip "LLM Monitor ... (model: gemini-...)" lines; those are safety
+            // monitors, not the agent model. Prefer a bare gemini-* mention.
+            if !line.contains("LLM Monitor"), let m = modelRE.firstMatch(in: line, range: range),
+               let r = Range(m.range, in: line) {
                 log.model = String(line[r]).trimmingCharacters(in: CharacterSet(charactersIn: ".-_"))
             }
         }
@@ -181,15 +184,18 @@ enum Parse {
         lines(text, dropFirst: false).last.map { oneLine(String($0)) }
     }
 
+    /// `agy remote-control status` can print several "Daemon state" lines
+    /// (for example "not running" then "active"). Use the last one.
     static func daemonState(_ output: String) -> String? {
+        var found: String?
         for line in lines(output, dropFirst: false) {
             let t = line.trimmingCharacters(in: .whitespaces)
             guard t.lowercased().hasPrefix("daemon state"),
                   let sep = t.firstIndex(where: { $0 == "=" || $0 == ":" }) else { continue }
             let value = oneLine(String(t[t.index(after: sep)...]), max: 40)
-            return value.isEmpty ? nil : value
+            if !value.isEmpty { found = value }
         }
-        return nil
+        return found
     }
 
     // MARK: Claude

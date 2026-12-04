@@ -167,8 +167,12 @@ final class Store: ObservableObject {
         let line = (agy.daemonLine ?? "").lowercased()
         let signedOut = ["not signed in", "not logged in", "not authenticated", "unauthenticated"]
         if signedOut.contains(where: { line.contains($0) }) { return .notSignedIn }
-        guard let run = agy.run else { return agy.logModified == nil ? .unknown : .idle }
-        return run.isError ? .error : (run.status == nil ? .unknown : .idle)
+        // An old /tmp result must not leave the tab in Error all day.
+        if let run = agy.run, run.isError, Date().timeIntervalSince(run.modified) < 120 {
+            return .error
+        }
+        if agy.run != nil || agy.logModified != nil { return .idle }
+        return .unknown
     }
 
     var claudeStatus: RunStatus {
