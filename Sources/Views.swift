@@ -31,7 +31,7 @@ struct RootView: View {
                 .padding(8)
             }
         }
-        .frame(width: 340, height: 300)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Carbon())
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border, lineWidth: 1))

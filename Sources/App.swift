@@ -10,7 +10,12 @@ enum Main {
         // Login launch plus a manual launch should not give two icons.
         if let id = Bundle.main.bundleIdentifier,
            NSRunningApplication.runningApplications(withBundleIdentifier: id)
-            .contains(where: { $0.processIdentifier != getpid() }) { exit(0) }
+            .contains(where: { $0.processIdentifier != getpid() }) {
+            // Asking the running copy to show the panel avoids a second icon
+            // and an immediate exit that looks like a crash in Finder.
+            DistributedNotificationCenter.default().post(name: AppDelegate.showNote, object: id)
+            exit(0)
+        }
         let app = NSApplication.shared
         let d = AppDelegate()
         delegate = d
@@ -25,24 +30,34 @@ final class MonitorPanel: NSPanel {
 }
 
 final class HostView: NSHostingView<RootView> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }}
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let store = Store()
     private let defaults = UserDefaults.standard
     private let frameName = "AgentMonitorPanel"     // AppKit saves this frame in UserDefaults
+    static let showNote = Notification.Name("local.agentmonitor.show")
+    private let panelSize = NSSize(width: 340, height: 300)
     private var panel: MonitorPanel!
     private var statusItem: NSStatusItem!
     private var shownStatus: RunStatus?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         defaults.register(defaults: ["panelVisible": true, "pinned": true])
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(showFromNote), name: Self.showNote, object: Bundle.main.bundleIdentifier)
         makePanel()
         makeStatusItem()
         store.onChange = { [weak self] in self?.updateIcon() }   // always called on the main queue
-        store.start()
-        if defaults.bool(forKey: "panelVisible") { setPanel(visible: true) }
+        // Defer start and the first show so SwiftUI can finish its initial
+        // layout. Doing setFrame/store updates in this method re-entered layout.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.store.start()
+            if self.defaults.bool(forKey: "panelVisible") { self.setPanel(visible: true) }
+        }
     }
 
     /// Opening the app again (Finder, Spotlight) shows the panel.
@@ -52,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func makePanel() {
-        let size = NSSize(width: 340, height: 300)
+        let size = panelSize
         let p = MonitorPanel(contentRect: NSRect(origin: .zero, size: size),
                              styleMask: [.borderless, .nonactivatingPanel],
                              backing: .buffered, defer: false)
@@ -74,23 +89,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.defaults.set(pinned, forKey: "pinned")
         }
         state.onClose = { [weak self] in self?.setPanel(visible: false) }
-        let host = HostView(rootView: RootView(store: store, panel: state))
-        host.frame = NSRect(origin: .zero, size: size)
-        p.contentView = host
+        // Restore the frame before SwiftUI is attached. Assigning an NSHostingView
+        // as the content view and then calling setFrame/setContentSize during its
+        // first layout is what logged layoutSubtreeIfNeeded recursion.
+        var frame = NSRect(origin: .zero, size: size)
+        if p.setFrameUsingName(frameName) { frame.origin = p.frame.origin }
+        frame.size = size
+        p.setFrame(clamp(frame), display: false)
 
-        let restored = p.setFrameUsingName(frameName)
-        p.setContentSize(size)
-        let onScreen = NSScreen.screens.contains { $0.visibleFrame.intersects(p.frame) }
-        if !restored || !onScreen, let v = NSScreen.main?.visibleFrame {
-            p.setFrameOrigin(NSPoint(x: v.maxX - size.width - 16, y: v.maxY - size.height - 16))
-        }
+        let host = HostView(rootView: RootView(store: store, panel: state))
+        host.sizingOptions = []
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
+        container.autoresizingMask = [.width, .height]
+        host.frame = container.bounds
+        host.autoresizingMask = [.width, .height]
+        container.addSubview(host)
+        p.contentView = container
         p.setFrameAutosaveName(frameName)
         panel = p
     }
 
+    /// Keep the panel on a connected display. A saved frame can land on a
+    /// display that is now asleep or unplugged, so the app looks like it died.
+    private func clamp(_ frame: NSRect) -> NSRect {
+        var frame = frame
+        frame.size = panelSize
+        if NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) { return frame }
+        let v = NSScreen.main?.visibleFrame ?? NSRect(x: 80, y: 80, width: panelSize.width + 32, height: panelSize.height + 32)
+        frame.origin = NSPoint(x: v.maxX - panelSize.width - 16, y: v.maxY - panelSize.height - 16)
+        return frame
+    }
+
     private func setPanel(visible: Bool) {
-        if visible { panel.orderFrontRegardless() } else { panel.orderOut(nil) }
+        if visible {
+            let next = clamp(panel.frame)
+            if !NSEqualRects(next, panel.frame) { panel.setFrame(next, display: false) }
+            panel.orderFrontRegardless()
+        } else {
+            panel.orderOut(nil)
+        }
         defaults.set(visible, forKey: "panelVisible")
+    }
+
+    @objc private func showFromNote(_ notification: Notification) {
+        setPanel(visible: true)
     }
 
     private func makeStatusItem() {
@@ -117,7 +159,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func clicked() {
         guard NSApp.currentEvent?.type == .rightMouseUp, let button = statusItem.button else {
-            setPanel(visible: !panel.isVisible)
+            let offScreen = !NSScreen.screens.contains { $0.visibleFrame.intersects(panel.frame) }
+            setPanel(visible: offScreen || !panel.isVisible)
             return
         }
         let menu = NSMenu()

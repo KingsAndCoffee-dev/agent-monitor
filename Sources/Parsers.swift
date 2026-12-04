@@ -12,8 +12,8 @@ struct Tokens: Equatable {
     var total: Int { input + output + cacheRead + cacheWrite }
 
     static func + (a: Tokens, b: Tokens) -> Tokens {
-        Tokens(input: a.input + b.input, output: a.output + b.output,
-               cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite)
+        Tokens(input: a.input &+ b.input, output: a.output &+ b.output,
+               cacheRead: a.cacheRead &+ b.cacheRead, cacheWrite: a.cacheWrite &+ b.cacheWrite)
     }
 }
 
@@ -107,7 +107,10 @@ enum Parse {
     }
 
     private static func int(_ v: Any?) -> Int? { (v as? NSNumber)?.intValue }
-    private static func double(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+    private static func double(_ v: Any?) -> Double? {
+        guard let d = (v as? NSNumber)?.doubleValue, d.isFinite else { return nil }
+        return d
+    }
     private static func string(_ v: Any?) -> String? {
         guard let s = v as? String, !s.isEmpty else { return nil }
         return s
@@ -295,7 +298,7 @@ enum Fmt {
     }
 
     static func cost(_ c: Double?) -> String {
-        guard let c else { return notAvailable }
+        guard let c, c.isFinite else { return notAvailable }
         return String(format: c >= 1 || c == 0 ? "$%.2f" : "$%.4f", c)
     }
 }

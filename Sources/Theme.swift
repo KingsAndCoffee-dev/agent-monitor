@@ -58,11 +58,28 @@ extension Color {
 
 struct Carbon: View {
     var body: some View {
-        if let tile = Theme.weave {
-            Image(decorative: tile, scale: 2).resizable(resizingMode: .tile)
-        } else {
-            Theme.bg
-        }
+        // Solid fill first so the view has a finite size. A lone tiled Image
+        // can report an unbounded size and recurse inside NSHostingView.
+        Theme.bg.overlay(
+            Canvas { ctx, size in
+                guard let tile = Theme.weave else { return }
+                let w = min(max(size.width, 0), 4096)
+                let h = min(max(size.height, 0), 4096)
+                guard w.isFinite, h.isFinite, w > 0, h > 0 else { return }
+                let img = Image(decorative: tile, scale: 2)
+                let tw: CGFloat = 8, th: CGFloat = 8
+                var y: CGFloat = 0
+                while y < h {
+                    var x: CGFloat = 0
+                    while x < w {
+                        ctx.draw(img, in: CGRect(x: x, y: y, width: tw, height: th))
+                        x += tw
+                    }
+                    y += th
+                }
+            }
+            .allowsHitTesting(false)
+        )
     }
 }
 
