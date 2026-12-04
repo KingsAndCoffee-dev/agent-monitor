@@ -76,10 +76,15 @@ struct RootView: View {
                 VStack(spacing: 6) {
                     ForEach(visibleTabs, id: \.self) { t in
                         let provider: Provider = t == .claude ? .claude : .antigravity
+                        let agy = store.agy, claude = store.claude
                         SimpleAgentCard(title: t.rawValue, provider: provider,
                                         status: t == .claude ? store.claudeStatus : store.agyStatus,
                                         account: accounts[provider],
-                                        signIn: { accounts.signIn(provider) })
+                                        signIn: { accounts.signIn(provider) },
+                                        activity: { now in
+                                            t == .claude ? RecentActivity.line(claude: claude, now: now)
+                                                : RecentActivity.line(agy: agy, now: now)
+                                        })
                     }
                 }
                 .padding(8)
@@ -198,8 +203,7 @@ struct ClaudeView: View {
 
     var body: some View {
         let c = store.claude, run = c.runs.first, session = c.transcripts.first
-        // Show whichever source is newer; a live session always wins.
-        let useSession = session != nil && (c.running || run == nil || session!.modified > run!.modified)
+        let useSession = c.useSession
         Card {
             HStack {
                 Pill(status: store.claudeStatus)
@@ -292,6 +296,7 @@ struct SimpleAgentCard: View {
     let status: RunStatus
     let account: Account
     let signIn: () -> Void
+    let activity: (Date) -> String?
 
     var body: some View {
         Card {
@@ -325,6 +330,13 @@ struct SimpleAgentCard: View {
             if account.waiting {
                 Text(provider == .claude ? "Waiting for browser sign-in…" : "Waiting for sign-in in Terminal…")
                     .foregroundColor(Theme.muted).font(.system(size: 10))
+            }
+            // The store publishes only on file changes, so the age ticks by itself.
+            TimelineView(.periodic(from: .now, by: 5)) { _ in
+                let line = activity(Date()) ?? RecentActivity.none
+                Text(line).foregroundColor(Theme.muted).font(.system(size: 10))
+                    .lineLimit(1).truncationMode(.tail).help(line)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }

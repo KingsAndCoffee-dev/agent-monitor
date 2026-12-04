@@ -21,7 +21,7 @@ While the Settings window is open the app also shows a Dock icon, so that copy a
 
 ### Simple view
 
-Off by default. It stacks the visible agents, each with its status. Antigravity adds one usage bar and that limit's reset time: a used-up limit if there is one, else the fullest 5h limit, else the fullest limit. Claude adds its sign-in status and a **Usage: open in browser** link. A signed-in agent says so; one known to be signed out shows a **Sign in** link instead, and a triangle marks a warning (hover for the text). The panel's height fits the content. Turning it off restores the detailed size. The choice is remembered, and the menu-bar tooltip lists each agent's status.
+Off by default. It stacks the visible agents, each with its status. Antigravity adds one usage bar and that limit's reset time: a used-up limit if there is one, else the fullest 5h limit, else the fullest limit. Claude adds its sign-in status and a **Usage: open in browser** link. A signed-in agent says so; one known to be signed out shows a **Sign in** link instead, and a triangle marks a warning (hover for the text). Each agent also has one line for its latest activity and how long ago it was (hover for the whole line). The panel's height fits the content. Turning it off restores the detailed size. The choice is remembered, and the menu-bar tooltip lists each agent's status.
 
 ## Settings
 
@@ -80,4 +80,4 @@ Earlier versions signed in inside the app. This version does not read or delete 
 - It stores no passwords. It does not read browser cookies, browser password stores, Keychain items, or sign-in tokens. The output of `claude auth login` is discarded.
 - Nothing else leaves the Mac. The app has no server, analytics, or update check of its own.
 - Usage values are kept in memory only. Command output is never saved or logged.
-- It keeps no prompts or Claude replies, and hides email addresses. The Antigravity tab shows one short line of the last error or response.
+- It keeps no prompts or Claude replies, and hides email addresses. The Antigravity tab and Simple view show one short line of the last error or response; without a saved Antigravity result or log, Simple view shows the last daemon log line.

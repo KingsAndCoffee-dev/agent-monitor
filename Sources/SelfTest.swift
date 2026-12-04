@@ -78,6 +78,7 @@ enum SelfTest {
         errorLogTests(check)
         loginItemTest(check)
         simpleViewTest(check)
+        recentActivityTests(check)
         return ok
     }
 
@@ -191,6 +192,52 @@ enum SelfTest {
               pick([limit("5h limit", 90, remaining: true), limit("5h limit", 20, remaining: true),
                     limit("Weekly limit", 5, remaining: true)])?.percent == 20)
         check("simple view without limits", pick([]) == nil)
+    }
+
+    private static func recentActivityTests(_ check: (String, Bool) -> Void) {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func before(_ seconds: Double) -> Date { now.addingTimeInterval(-seconds) }
+        let ages: [Double] = [-3, 0, 4, 5, 59, 60, 3599, 3600, 86399, 86400, 200_000]
+        check("ago", ages.map { Fmt.ago(before($0), now: now) }
+              == ["just now", "just now", "just now", "5s ago", "59s ago", "1m ago", "59m ago",
+                  "1h ago", "23h ago", "1d ago", "2d ago"])
+
+        func agyRun(_ status: String?, note: String?, isError: Bool = false) -> AgyRun {
+            AgyRun(status: status, note: note, isError: isError, modified: before(120))
+        }
+        func agy(_ files: AgyFiles) -> String? { RecentActivity.line(agy: files, now: now) }
+        check("activity agy run with note",
+              agy(AgyFiles(run: agyRun("ERROR", note: "quota hit", isError: true))) == "2m ago · Error — quota hit")
+        check("activity agy run without note", agy(AgyFiles(run: agyRun("OK", note: nil))) == "2m ago · OK"
+              && agy(AgyFiles(run: agyRun(nil, note: nil))) == "2m ago · Last run")
+        check("activity agy note is masked",
+              agy(AgyFiles(run: agyRun("OK", note: "for me@example.com"))) == "2m ago · OK — for [email hidden]")
+        check("activity agy current run wins",
+              agy(AgyFiles(run: agyRun("OK", note: "old"), logModified: before(7), running: true))
+              == "7s ago · Current run")
+        check("activity agy without a saved run",
+              agy(AgyFiles(logModified: before(7200), daemonLine: "idle")) == "2h ago · Last run"
+              && agy(AgyFiles(daemonLine: "idle")) == "Daemon log — idle")
+        check("activity none", agy(AgyFiles()) == nil && RecentActivity.line(claude: ClaudeFiles(), now: now) == nil)
+
+        func claudeRun(_ age: Double, isError: Bool = false) -> ClaudeRun {
+            ClaudeRun(status: isError ? "Error" : "OK", isError: isError, models: ["model-a"], denials: 0,
+                      modified: before(age))
+        }
+        func session(_ age: Double, model: String? = "m1") -> Transcript {
+            Transcript(modified: before(age), lastActivity: before(age), model: model)
+        }
+        func claude(_ runs: [ClaudeRun], _ transcripts: [Transcript], running: Bool = false) -> String? {
+            RecentActivity.line(claude: ClaudeFiles(runs: runs, transcripts: transcripts, running: running), now: now)
+        }
+        check("activity claude newer session",
+              claude([claudeRun(600)], [session(120)]) == "2m ago · Last session · m1"
+              && claude([], [session(120, model: nil)]) == "2m ago · Last session")
+        check("activity claude newer run",
+              claude([claudeRun(120)], [session(600)]) == "2m ago · OK · model-a"
+              && claude([claudeRun(120, isError: true)], []) == "2m ago · Error · model-a")
+        check("activity claude live session wins",
+              claude([claudeRun(10)], [session(30)], running: true) == "30s ago · Current session · m1")
     }
 
     private static func loginItemTest(_ check: (String, Bool) -> Void) {

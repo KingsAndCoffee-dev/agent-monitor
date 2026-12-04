@@ -192,6 +192,13 @@ struct ClaudeFiles: Equatable {
     var transcripts: [Transcript] = []  // newest first, at most 3
     var running = false
 
+    /// Show whichever source is newer; a live session always wins.
+    var useSession: Bool {
+        guard let session = transcripts.first else { return false }
+        guard !running, let run = runs.first else { return true }
+        return session.modified > run.modified
+    }
+
     var totalCost: Double? { Self.sum(runs) }
     var totalTokens: Tokens? {
         let t = runs.compactMap(\.tokens)

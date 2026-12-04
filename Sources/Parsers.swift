@@ -295,6 +295,16 @@ enum Fmt {
         return (Calendar.current.isDateInToday(d) ? timeOnly : dayTime).string(from: d)
     }
 
+    /// A short age such as "2m ago". A time slightly in the future counts as now.
+    static func ago(_ d: Date, now: Date) -> String {
+        let s = now.timeIntervalSince(d)
+        guard s.isFinite, s >= 5, s < 1e11 else { return "just now" }
+        let n = Int(s)
+        if n < 60 { return "\(n)s ago" }
+        if n < 3600 { return "\(n / 60)m ago" }
+        return n < 86400 ? "\(n / 3600)h ago" : "\(n / 86400)d ago"
+    }
+
     static func duration(_ s: Double?) -> String {
         guard let s, s.isFinite, s >= 0, s < 1e9 else { return notAvailable }
         if s < 60 { return String(format: "%.1fs", s) }
