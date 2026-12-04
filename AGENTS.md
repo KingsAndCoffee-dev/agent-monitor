@@ -4,7 +4,7 @@
 - Keep Simple view, the frosted-glass borderless look, and the existing features unless the task says otherwise. Stay within the task's scope.
 
 ## Verify (exact commands; don't finish red, report each command and result)
-- `cd ~/Documents/agent-monitor && bash build.sh && build-output/AgentMonitor.app/Contents/MacOS/AgentMonitor --selftest`
+- `cd ~/Developer/agent-monitor && bash build.sh && build-output/AgentMonitor.app/Contents/MacOS/AgentMonitor --selftest`
 - Install and restart the app: `bash install.sh --login`
 
 ## Anti-slop
