@@ -214,6 +214,8 @@ final class Store: ObservableObject {
     @Published private(set) var claude = ClaudeFiles()
     @Published private(set) var commands = CommandInfo()
     var onChange: (() -> Void)?
+    /// From the last `agy usage --json`; set by Accounts on the main queue.
+    @Published var agySignedIn: Bool?
 
     private let fileQueue = DispatchQueue(label: "agentmonitor.files", qos: .utility)
     private let commandQueue = DispatchQueue(label: "agentmonitor.commands", qos: .utility)
@@ -236,7 +238,7 @@ final class Store: ObservableObject {
         if agy.running { return .running }
         let line = (agy.daemonLine ?? "").lowercased()
         let signedOut = ["not signed in", "not logged in", "not authenticated", "unauthenticated"]
-        if signedOut.contains(where: { line.contains($0) }) { return .notSignedIn }
+        if agySignedIn != true && signedOut.contains(where: { line.contains($0) }) { return .notSignedIn }
         // An old /tmp result must not leave the tab in Error all day.
         if let run = agy.run, run.isError, Date().timeIntervalSince(run.modified) < 120 {
             return .error

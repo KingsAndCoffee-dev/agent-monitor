@@ -73,6 +73,8 @@ enum SelfTest {
         check("formatting", Fmt.duration(3720) == "1h 02m" && Fmt.count(1500) == "1.5K" && Fmt.cost(nil) == notAvailable)
         usageTests(check)
         commandTest(check)
+        check("agy sign-in script quotes the path", Accounts.agySignInScript("/a b/it's/agy")
+              == "#!/bin/sh\ncd \"$HOME\"\nexec '/a b/it'\\''s/agy'\n")
         errorLogTests(check)
         loginItemTest(check)
         simpleViewTest(check)
@@ -109,6 +111,15 @@ enum SelfTest {
               && abs((limits.first?.usedFraction ?? 0) - 0.629) < 0.000_001)
         check("agy usage reset time", limits.first?.reset == ISO8601DateFormatter().date(from: "2026-12-10T00:41:11Z"))
         check("agy usage 1970 means no reset time", limits.count == 4 && limits.last?.reset == nil)
+
+        let expected = parse(success)
+        check("agy usage with text around the JSON", limits.count == 4 && [
+            "I1203 log: not logged in yet {retrying}\n" + success,
+            success + "\ndone }\n",
+            "warning: {\"level\":1} and a stray {\n" + success + "\nbye",
+        ].allSatisfy { parse($0) == expected })
+        check("agy usage not signed in with text in front",
+              parse("starting\n" + #"{"status":"ERROR","error":"You are not logged in."}"#, exit: 1) == .notSignedIn)
 
         check("agy usage not signed in",
               parse(#"{"status":"ERROR","error":"You are not logged in."}"#, exit: 1) == .notSignedIn

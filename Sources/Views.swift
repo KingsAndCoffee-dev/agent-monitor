@@ -309,8 +309,8 @@ struct SimpleAgentCard: View {
             } else if provider == .claude {
                 Text(account.detail).foregroundColor(Theme.muted).lineLimit(1).help(account.detail)
                 UsageLink()
-                if account.signedIn == nil { LinkButton("Sign in", action: signIn) }
             } else if let limit = account.usage?.headline {
+                if account.signedIn == true { Text("Signed in").foregroundColor(Theme.success) }
                 VStack(alignment: .leading, spacing: 2) {
                     Row([limit.group, limit.name].compactMap { $0 }.joined(separator: ", "), limit.percentText)
                     UsageBar(used: limit.usedFraction)
@@ -319,11 +319,12 @@ struct SimpleAgentCard: View {
                 }
                 .opacity(account.warning == nil ? 1 : 0.6)
             } else {
-                Text(account.warning == nil && account.usage == nil ? "Loading…" : "No usage data")
+                Text(account.warning == nil ? "Checking…" : "No usage data")
                     .foregroundColor(Theme.muted)
             }
             if account.waiting {
-                Text("Waiting for browser sign-in…").foregroundColor(Theme.muted).font(.system(size: 10))
+                Text(provider == .claude ? "Waiting for browser sign-in…" : "Waiting for sign-in in Terminal…")
+                    .foregroundColor(Theme.muted).font(.system(size: 10))
             }
         }
     }

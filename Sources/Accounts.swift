@@ -12,9 +12,6 @@ enum Links {
     /// Used only if `claude auth login` cannot be run.
     static let claudeSignIn = URL(string: "https://claude.ai/login")!
     static let claudeUsage = URL(string: "https://claude.ai/settings/usage")!
-    /// Google sign-in that continues to the Antigravity web app.
-    static let antigravitySignIn = URL(string:
-        "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fantigravity.google.com%2F")!
 }
 
 struct Account: Equatable {
@@ -23,11 +20,11 @@ struct Account: Equatable {
     var usage: QuotaUsage?      // last good values; Antigravity only
     var updated: Date?
     var warning: String?        // newest failure; any shown values are then stale
-    var waiting = false         // a browser sign-in is being watched for
+    var waiting = false         // a sign-in is being watched for
 }
 
-/// Sign-in through the default browser, and the Antigravity quota. Claude's state
-/// comes from the store's `claude auth status`.
+/// Sign-in (Claude in the browser, Antigravity in Terminal) and the Antigravity
+/// quota. Claude's state comes from the store's `claude auth status`.
 @MainActor
 final class Accounts: ObservableObject {
     static let usageInterval: TimeInterval = 120
@@ -86,8 +83,9 @@ final class Accounts: ObservableObject {
     }
 
     /// `agy usage` uses the network, so the normal refresh runs it at most every 2 minutes.
-    func refreshIfDue() {
-        guard settings.showAntigravity, !readingUsage, polls[.antigravity] == nil,
+    /// `evenIfHidden` is for Settings, which lists the account when its tab is off.
+    func refreshIfDue(evenIfHidden: Bool = false) {
+        guard settings.showAntigravity || evenIfHidden, !readingUsage, polls[.antigravity] == nil,
               Date().timeIntervalSince(lastUsageRead) >= Self.usageInterval else { return }
         readingUsage = true     // set now, so a second call cannot start another read
         Task { _ = await readUsage() }
@@ -128,7 +126,7 @@ final class Accounts: ObservableObject {
                 a.updated = Date()
                 a.warning = nil
             case .notSignedIn:
-                // Expected while waiting for the browser, so not logged then.
+                // Expected while waiting for the sign-in, so not logged then.
                 if !a.waiting { report("says not signed in") }
                 a.signedIn = false
                 a.detail = "Not signed in"
@@ -141,12 +139,25 @@ final class Accounts: ObservableObject {
                 a.warning = "usage read failed: " + reason
             }
         }
+        // So an old daemon log line cannot say "Not signed in" over a good read.
+        if store.agySignedIn != self[.antigravity].signedIn {
+            store.agySignedIn = self[.antigravity].signedIn
+            store.onChange?()
+        }
     }
 
     // MARK: Sign in and out
 
     func signIn(_ p: Provider) {
         polls[p]?.cancel()
+        polls[p] = nil
+        // `process()` looks in ~/.local/bin first. It is only used for the path.
+        let agy = p == .antigravity ? Command.agyUsage.process()?.executableURL?.path : nil
+        if p == .antigravity && agy == nil {
+            ErrorLog.shared.log("antigravity-signin", "agy not found")
+            update(p) { $0.waiting = false; $0.warning = "agy is not installed, so sign-in cannot start" }
+            return
+        }
         update(p) { $0.waiting = true; $0.warning = nil }
         // Registered first, so a failure reported while opening is kept.
         polls[p] = Task { [weak self] in
@@ -160,10 +171,7 @@ final class Accounts: ObservableObject {
             }
             self?.finishPolling(p, signedIn: signedIn)
         }
-        switch p {
-        case .claude: startClaudeLogin()
-        case .antigravity: open(Links.antigravitySignIn, for: p)
-        }
+        if let agy { openAgyInTerminal(agy) } else { startClaudeLogin() }
     }
 
     private func checkSignedIn(_ p: Provider) async -> Bool {
@@ -180,6 +188,44 @@ final class Accounts: ObservableObject {
         guard !signedIn else { return }
         ErrorLog.shared.log("\(p.rawValue)-signin", "no sign-in detected within 5 minutes")
         update(p) { $0.warning = "no sign-in detected within 5 minutes" }
+    }
+
+    /// What the Terminal window runs.
+    static func agySignInScript(_ path: String) -> String {
+        let quoted = "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        return "#!/bin/sh\ncd \"$HOME\"\nexec \(quoted)\n"
+    }
+
+    /// `agy` has no sign-in subcommand: it signs in on an interactive run, so it
+    /// is run in Terminal, where the user can answer it.
+    private func openAgyInTerminal(_ agy: String) {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("agent-monitor-signin")
+        let script = dir.appendingPathComponent("agy-sign-in.command")
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data(Self.agySignInScript(agy).utf8).write(to: script, options: .atomic)
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        } catch {
+            terminalFailed("could not write the Terminal script")
+            return
+        }
+        guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
+            terminalFailed("Terminal was not found")
+            return
+        }
+        NSWorkspace.shared.open([script], withApplicationAt: terminal,
+                                configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
+            guard error != nil else { return }
+            Task { @MainActor in self?.terminalFailed("could not open Terminal") }
+        }
+    }
+
+    private func terminalFailed(_ reason: String) {
+        polls[.antigravity]?.cancel()
+        polls[.antigravity] = nil
+        ErrorLog.shared.log("antigravity-signin", reason)
+        update(.antigravity) { $0.waiting = false; $0.warning = reason + ". Run agy in a terminal to sign in." }
     }
 
     private func open(_ url: URL, for p: Provider) {

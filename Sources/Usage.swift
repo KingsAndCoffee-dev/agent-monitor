@@ -37,7 +37,8 @@ enum UsageResult: Equatable {
     case failed(String)         // a fixed short reason, never command output
 }
 
-/// Takes only `status` and `command.data.groups`. The wrapper's own `usage`
+/// Takes only `status` and `command.data.groups`, from the JSON object in the
+/// output even if other text surrounds it. The wrapper's own `usage`
 /// token counters describe the command, not the account, and are ignored.
 enum AgyUsage {
     private static let signedOutPhrases = [
@@ -49,7 +50,7 @@ enum AgyUsage {
     /// `errors` is the command's standard error. It and the wrapper's `error`
     /// field are searched only to recognise a signed-out failure, never kept.
     static func parse(_ output: Data, errors: Data = Data(), exit: Int32 = 0) -> UsageResult {
-        let object = (try? JSONSerialization.jsonObject(with: output)) as? [String: Any]
+        let object = wrapper(output)
         let status = (object?["status"] as? String)?.uppercased()
         if status == "SUCCESS" {
             let data = (object?["command"] as? [String: Any])?["data"] as? [String: Any]
@@ -69,6 +70,43 @@ enum AgyUsage {
 
         if status != nil { return .failed("the command reported failure (exit \(exit))") }
         return .failed("output could not be parsed (exit \(exit))")
+    }
+
+    /// The whole output, or else the first `{…}` in it that is JSON with a `status`.
+    private static func wrapper(_ output: Data) -> [String: Any]? {
+        func object(_ data: Data) -> [String: Any]? {
+            (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        }
+        if let whole = object(output) { return whole }
+        let bytes = [UInt8](output)
+        // Capped, so output full of braces stays cheap.
+        for start in bytes.indices.filter({ bytes[$0] == UInt8(ascii: "{") }).prefix(200) {
+            guard let end = closingBrace(bytes, from: start),
+                  let found = object(Data(bytes[start...end])), found["status"] is String else { continue }
+            return found
+        }
+        return nil
+    }
+
+    /// Braces inside JSON strings do not count.
+    private static func closingBrace(_ bytes: [UInt8], from start: Int) -> Int? {
+        var depth = 0, inString = false, escaped = false
+        for i in start..<bytes.count {
+            let c = bytes[i]
+            if inString {
+                if escaped { escaped = false }
+                else if c == UInt8(ascii: "\\") { escaped = true }
+                else if c == UInt8(ascii: "\"") { inString = false }
+            } else if c == UInt8(ascii: "\"") {
+                inString = true
+            } else if c == UInt8(ascii: "{") {
+                depth += 1
+            } else if c == UInt8(ascii: "}") {
+                depth -= 1
+                if depth == 0 { return i }
+            }
+        }
+        return nil
     }
 
     private static func limits(_ groups: Any?) -> [UsageLimit] {

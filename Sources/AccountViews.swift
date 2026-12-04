@@ -21,14 +21,13 @@ struct AgyUsageCard: View {
             if account.signedIn == false {
                 Text("Not signed in").foregroundColor(Theme.warning)
                 LinkButton("Sign in", action: signIn)
-            } else if let usage = account.usage {
-                values(usage).opacity(account.warning == nil ? 1 : 0.6)
-            } else if account.warning == nil {
-                Text("Loading…").foregroundColor(Theme.muted)
             } else {
-                // The failure may be a sign-in problem the app did not recognise.
-                Text("No usage data").foregroundColor(Theme.muted)
-                LinkButton("Sign in", action: signIn)
+                if account.signedIn == true { Text("Signed in").foregroundColor(Theme.success) }
+                if let usage = account.usage {
+                    values(usage).opacity(account.warning == nil ? 1 : 0.6)
+                } else {
+                    Text(account.warning == nil ? "Checking…" : "No usage data").foregroundColor(Theme.muted)
+                }
             }
             if account.waiting { WaitingText(provider: .antigravity) }
         }
@@ -66,7 +65,7 @@ struct ClaudeAccountCard: View {
             Row("Plan status", account.detail)
             if let warning = account.warning { WarningRow(message: warning) }
             if account.signedIn != false { UsageLink() }
-            if account.signedIn != true { LinkButton("Sign in", action: signIn) }
+            if account.signedIn == false { LinkButton("Sign in", action: signIn) }
             if account.waiting { WaitingText(provider: .claude) }
         }
     }
@@ -104,7 +103,7 @@ struct WaitingText: View {
     var body: some View {
         Text(provider == .claude
              ? "Finish signing in in your browser…"
-             : "Finish signing in in your browser… If this does not change, sign in from the Antigravity app or agy.")
+             : "Finish signing in in the Terminal window running agy… This updates by itself.")
             .foregroundColor(Theme.muted).fixedSize(horizontal: false, vertical: true)
     }
 }

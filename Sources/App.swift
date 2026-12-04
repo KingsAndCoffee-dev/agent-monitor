@@ -212,6 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func openSettings() {
         settings.syncLaunchAtLogin()
+        accounts.refreshIfDue(evenIfHidden: true)
         let window = settingsWindow ?? makeSettingsWindow()
         settingsWindow = window
         window.level = settings.pinned ? .floating : .normal

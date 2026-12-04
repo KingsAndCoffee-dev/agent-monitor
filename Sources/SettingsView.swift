@@ -22,7 +22,8 @@ struct SettingsView: View {
                 Card { general }
                 heading("Accounts")
                 ForEach(Provider.allCases, id: \.self) { p in Card { account(p) } }
-                Text("Sign in opens your default browser. Agent Monitor never sees your password.")
+                Text("Claude sign-in opens your default browser; Antigravity sign-in opens Terminal running agy. "
+                     + "Agent Monitor never sees your password.")
                     .foregroundColor(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 heading("Error log")
                 Card { errorLog }
@@ -88,11 +89,11 @@ struct SettingsView: View {
         }
         if let message = a.warning { WarningRow(message: message) }
         if a.waiting { WaitingText(provider: p) }
-        HStack {
+        // When signed in, the status line above says so in place of the button.
+        if a.signedIn == false {
             Button("Sign in") { accounts.signIn(p) }
-            if p == .claude {
-                Button("Sign out…", action: signOutClaude).disabled(a.signedIn == false)
-            }
+        } else if a.signedIn == true && p == .claude {
+            Button("Sign out…", action: signOutClaude)
         }
         if p == .antigravity {
             Text("To sign out, use the Antigravity app.").foregroundColor(Theme.muted)
