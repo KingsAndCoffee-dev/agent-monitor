@@ -785,6 +785,9 @@ enum Fmt {
         return n < 1_000_000 ? String(format: "%.1fK", Double(n) / 1e3) : String(format: "%.2fM", Double(n) / 1e6)
     }
 
+    /// A money balance, always to the cent.
+    static func dollars(_ d: Double) -> String { String(format: "$%.2f", d) }
+
     static func cost(_ c: Double?) -> String {
         guard let c, c.isFinite else { return notAvailable }
         return String(format: c >= 1 || c == 0 ? "$%.2f" : "$%.4f", c)

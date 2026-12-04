@@ -1,6 +1,6 @@
 # Agent Monitor
 
-A small macOS (13+) menu-bar app and floating panel that shows what the Antigravity and Claude Code command-line tools are doing, and your Antigravity plan usage. It only reads, except that, when you ask, **Sign in** and **Sign out** run Claude Code's own sign-in commands, and Antigravity's **Sign in** opens `agy` in Terminal.
+A small macOS (13+) menu-bar app and floating panel that shows what the Antigravity and Claude Code command-line tools are doing, and your Antigravity plan and Grok usage. It only reads, except that, when you ask, **Sign in** and **Sign out** run Claude Code's own sign-in commands, and Antigravity's **Sign in** opens `agy` in Terminal.
 
 ## Install
 
@@ -22,7 +22,7 @@ While the Settings window is open the app also shows a Dock icon, so that copy a
 
 ### Simple view
 
-Off by default. It stacks the visible agents, each with its status. Antigravity adds one usage bar and that limit's reset time: a used-up limit if there is one, else the fullest 5h limit, else the fullest limit. Claude adds its sign-in status and a **Usage: open in browser** link. A signed-in agent says so; one known to be signed out shows a **Sign in** link instead, and a triangle marks a warning (hover for the text). Each agent also has one line for its latest activity and how long ago it was (hover for the whole line). The panel's height fits the content. Turning it off restores the detailed size. The choice is remembered, and the menu-bar tooltip lists each agent's status.
+Off by default. It stacks a Grok usage card and the visible agents, each with its status. Antigravity adds one usage bar and that limit's reset time: a used-up limit if there is one, else the fullest 5h limit, else the fullest limit. Claude adds its sign-in status and a **Usage: open in browser** link. A signed-in agent says so; one known to be signed out shows a **Sign in** link instead, and a triangle marks a warning (hover for the text). Each agent also has one line for its latest activity and how long ago it was (hover for the whole line). The panel's height fits the content. Turning it off restores the detailed size. The choice is remembered, and the menu-bar tooltip lists each agent's status.
 
 ## Settings
 
@@ -50,7 +50,13 @@ Off by default. It stacks the visible agents, each with its status. Antigravity 
 - **Antigravity:** from `agy usage --json`: each model group's weekly and 5h limits, percent remaining, and reset time. A reset time of 1970-01-01 is treated as none. Only the figures under `command.data.groups` are used. If a read fails, the tab shows a warning and keeps the last good values, marked stale.
 - **Claude:** the CLI has no usage or quota command, so the app shows no figures. It shows the plan status from `claude auth status` and a **Usage: open in browser** link to `https://claude.ai/settings/usage`.
 
-The parser is in `Sources/Usage.swift`; sign-in and the addresses are in `Sources/Accounts.swift`.
+- **Grok:** a card that is always shown, with no sign-in: plan, weekly percent used, reset time, credits left, and a **Usage & Billing** link to `https://grok.com/dashboard`. It reads two local files at the refresh interval:
+  - `~/Library/Application Support/AgentMonitor/grok-usage.json`, which the app does not write, with `fetchedAt`, `plan`, `percentUsed`, `sharedWithOtherApps`, `resetAt`, `creditsLeftUsd`, and `bots` (`name`, `sharePercent`). `fetchedAt` and `percentUsed` are required. It is marked stale after 12 hours.
+  - Grok Bot's unofficial weekly-usage cache, the `*.weekly-usage.cache` blob in `~/Library/Application Support/Grok Bot/sand-client-persistence`. Its format may change without notice; if it is missing, expired, or unreadable it is ignored.
+
+  The newer reading wins. The cache has no bot shares or sharing note, so those still come from a file under 12 hours old. A failed read keeps the last good values, marked stale.
+
+The parsers are in `Sources/Usage.swift`; file reads, sign-in, and the addresses are in `Sources/Accounts.swift`.
 
 **What is not verified**
 

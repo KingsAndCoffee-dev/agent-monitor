@@ -71,6 +71,62 @@ struct ClaudeAccountCard: View {
     }
 }
 
+/// Grok is not a monitored agent: no sign-in, status, or toggle, only usage.
+struct GrokUsageCard: View {
+    let state: GrokUsageState
+    let now: Date
+    var compact = false     // Simple view
+
+    var body: some View {
+        Card {
+            Text("Grok usage")
+                .font(compact ? .callout.weight(.medium) : .subheadline)
+                .foregroundColor(compact ? Theme.text : Theme.muted)
+            if let warning = state.warning { WarningRow(message: warning) }
+            if let reading = state.reading {
+                values(reading).opacity(state.isStale(now: now) ? 0.6 : 1)
+                age(reading)
+            } else {
+                Text(state.warning == nil ? "No usage data yet" : "No usage data")
+                    .foregroundColor(Theme.muted)
+            }
+            UsageLink(label: "Usage & Billing", url: Links.grokUsage, source: "grok-usage")
+        }
+    }
+
+    private func values(_ reading: GrokReading) -> some View {
+        let weekly = reading.weekly
+        return VStack(alignment: .leading, spacing: 4) {
+            Row("Plan", reading.plan ?? notAvailable)
+            Row(weekly.name, weekly.percentText)
+            UsageBar(used: weekly.usedFraction)
+            Text(weekly.reset.map { "Resets \(Fmt.reset($0))" } ?? "Reset time not available")
+                .foregroundColor(Theme.muted).font(.caption)
+            Row("Credits left", reading.creditsUsd.map { Fmt.dollars($0) } ?? notAvailable)
+            if !compact {
+                let top = reading.bots.sorted { $0.sharePercent > $1.sharePercent }.prefix(3)
+                ForEach(Array(top.enumerated()), id: \.offset) { _, bot in
+                    Text("\(bot.name) \(Int(bot.sharePercent.rounded()))%")
+                        .font(.caption).lineLimit(1).help(bot.name)
+                }
+            }
+            if reading.sharedWithOtherApps {
+                Text("Limit shared with other apps on this plan")
+                    .foregroundColor(Theme.muted).font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func age(_ reading: GrokReading) -> some View {
+        let stale = state.isStale(now: now)
+        let ago = Fmt.ago(reading.updated, now: now)
+        return Text(stale ? "Stale, from \(Fmt.time(reading.updated)) (\(ago))" : "Updated \(ago)")
+            .foregroundColor(stale ? Theme.warning : Theme.muted).font(.caption)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct LinkButton: View {
     let label: String
     let action: () -> Void
@@ -87,13 +143,17 @@ struct LinkButton: View {
 }
 
 struct UsageLink: View {
+    var label = "Usage: open in browser"
+    var url = Links.claudeUsage
+    var source = "claude-usage"     // for the error log
+
     var body: some View {
-        LinkButton("Usage: open in browser") {
-            if !NSWorkspace.shared.open(Links.claudeUsage) {
-                ErrorLog.shared.log("claude-usage", "could not open the default browser")
+        LinkButton(label) {
+            if !NSWorkspace.shared.open(url) {
+                ErrorLog.shared.log(source, "could not open the default browser")
             }
         }
-        .help(Links.claudeUsage.absoluteString)
+        .help(url.absoluteString)
     }
 }
 

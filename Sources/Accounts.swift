@@ -12,6 +12,43 @@ enum Links {
     /// Used only if `claude auth login` cannot be run.
     static let claudeSignIn = URL(string: "https://claude.ai/login")!
     static let claudeUsage = URL(string: "https://claude.ai/settings/usage")!
+    static let grokUsage = URL(string: "https://grok.com/dashboard")!
+}
+
+/// Reads the local Grok usage files. Only `grok-usage.json` and the weekly-usage
+/// `.blob` are opened: never Grok Bot's secrets or cookies, and nothing goes online.
+enum GrokFiles {
+    private static var support: URL {
+        URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support")
+    }
+    static var usageFile: URL { support.appendingPathComponent("AgentMonitor/grok-usage.json") }
+    static var cacheFolder: URL { support.appendingPathComponent("Grok Bot/sand-client-persistence") }
+
+    static func readUsage(_ file: URL) -> GrokFileResult {
+        do {
+            let data = try Data(contentsOf: file)
+            guard let reading = GrokUsage.parseFile(data) else { return .failed("it could not be parsed") }
+            return .reading(reading)
+        } catch CocoaError.fileReadNoSuchFile {
+            return .missing
+        } catch {
+            return .failed("it could not be read")
+        }
+    }
+
+    /// The most recently read usable blob. Every failure is silent: this source is a bonus.
+    static func readCache(_ folder: URL, now: Date) -> GrokReading? {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey]
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: Array(keys))) ?? []
+        return files.compactMap { file -> GrokReading? in
+            // A symlink is not a regular file, so it cannot point the read elsewhere.
+            guard GrokUsage.isCacheBlob(file.lastPathComponent),
+                  let info = try? file.resourceValues(forKeys: keys), info.isRegularFile == true,
+                  let data = try? Data(contentsOf: file) else { return nil }
+            return GrokUsage.parseCache(data, modified: info.contentModificationDate, now: now)
+        }.max { $0.updated < $1.updated }
+    }
 }
 
 struct Account: Equatable {
@@ -23,8 +60,8 @@ struct Account: Equatable {
     var waiting = false         // a sign-in is being watched for
 }
 
-/// Sign-in (Claude in the browser, Antigravity in Terminal) and the Antigravity
-/// quota. Claude's state comes from the store's `claude auth status`.
+/// Sign-in (Claude in the browser, Antigravity in Terminal), the Antigravity
+/// quota, and Grok usage. Claude's state comes from the store's `claude auth status`.
 @MainActor
 final class Accounts: ObservableObject {
     static let usageInterval: TimeInterval = 120
@@ -32,10 +69,13 @@ final class Accounts: ObservableObject {
     private static let pollNanoseconds: UInt64 = 5_000_000_000
 
     @Published private(set) var accounts: [Provider: Account] = [:]
+    @Published private(set) var grok = GrokUsageState()
 
     private let settings: AppSettings
     private let store: Store
     private let usageQueue = DispatchQueue(label: "agentmonitor.usage", qos: .utility)
+    // Its own queue, so a slow `agy usage` does not hold up the local files.
+    private let grokQueue = DispatchQueue(label: "agentmonitor.grok", qos: .utility)
     private var timer: Timer?
     private var lastUsageRead = Date.distantPast
     private var readingUsage = false
@@ -69,16 +109,40 @@ final class Accounts: ObservableObject {
         }
     }
 
+    // MARK: Grok usage
+
+    private func readGrok() {
+        grokQueue.async { [weak self] in
+            let now = Date()
+            let file = GrokFiles.readUsage(GrokFiles.usageFile)
+            let cache = GrokFiles.readCache(GrokFiles.cacheFolder, now: now)
+            Task { @MainActor [weak self] in self?.apply(file, cache: cache, now: now) }
+        }
+    }
+
+    private func apply(_ file: GrokFileResult, cache: GrokReading?, now: Date) {
+        if case .failed(let reason) = file {
+            ErrorLog.shared.log("grok-usage", "grok-usage.json: " + reason)
+        }
+        var next = grok
+        next.apply(file, cache: cache, now: now)
+        if next != grok { grok = next }
+    }
+
     // MARK: Antigravity usage
 
     func schedule(every seconds: Int) {
         timer?.invalidate()
         let t = Timer(timeInterval: TimeInterval(seconds), repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refreshIfDue() }
+            Task { @MainActor in
+                self?.readGrok()
+                self?.refreshIfDue()
+            }
         }
         t.tolerance = 1
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        readGrok()
         refreshIfDue()
     }
 

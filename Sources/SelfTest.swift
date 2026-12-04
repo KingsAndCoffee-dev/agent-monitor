@@ -72,6 +72,7 @@ enum SelfTest {
         check("auth signed out", Parse.auth(Data(#"{"loggedIn":false}"#.utf8))?.text == "Not signed in")
         check("formatting", Fmt.duration(3720) == "1h 02m" && Fmt.count(1500) == "1.5K" && Fmt.cost(nil) == notAvailable)
         usageTests(check)
+        grokTests(check)
         commandTest(check)
         check("agy sign-in script quotes the path", Accounts.agySignInScript("/a b/it's/agy")
               == "#!/bin/sh\ncd \"$HOME\"\nexec '/a b/it'\\''s/agy'\n")
@@ -143,6 +144,110 @@ enum SelfTest {
             buckets(#"{"window":"5h","remaining_fraction":true}"#),
             buckets(#"{"window":"5h","remaining_fraction":7}"#),
         ].allSatisfy { fails(parse($0)) })
+    }
+
+    /// Fixtures only, written to a temporary folder: the real files are never read.
+    private static func grokTests(_ check: (String, Bool) -> Void) {
+        let now = Date(timeIntervalSince1970: 1_796_366_000)    // 2026-12-04T06:33:20Z
+        func iso(_ s: String) -> Date? { ISO8601DateFormatter().date(from: s) }
+        func json(fetched: String) -> Data {
+            Data((#"{"fetchedAt":""# + fetched + #"","plan":"Premium","percentUsed":42.5,"#
+                + #""sharedWithOtherApps":true,"resetAt":"2026-12-10T12:00:00.250+02:00","creditsLeftUsd":2.5,"#
+                + #""bots":[{"name":"Helper","sharePercent":60},{"name":"Scout","sharePercent":40}]}"#).utf8)
+        }
+        func blob(expires: Int) -> Data {
+            Data((#"{"schemaVersion":3,"value":{"kind":"present","selectedTeamId":null,"reading":{"usage":"#
+                + #"{"percentUsed":31.85,"nextResetMs":1796918181458,"prepaidBalanceCents":255,"#
+                + #""grokPlanLabel":"Grok Bot Plan","unifiedPlanName":"Premium"},"readAtMs":1796362666975},"#
+                + #""expiresAtMs":"# + String(expires) + "}}").utf8)
+        }
+        let live = 1_796_449_067_311
+
+        let file = GrokUsage.parseFile(json(fetched: "2026-12-04T05:00:00Z"))
+        check("grok file plan, percent and shared flag",
+              file?.plan == "Premium" && file?.percentUsed == 42.5 && file?.sharedWithOtherApps == true)
+        check("grok file reset, credits and bots",
+              file?.reset == iso("2026-12-10T10:00:00Z")?.addingTimeInterval(0.25) && file?.creditsUsd == 2.5
+              && file?.bots == [GrokBot(name: "Helper", sharePercent: 60), GrokBot(name: "Scout", sharePercent: 40)])
+        check("grok file fetchedAt forms", [
+            "2026-12-04T05:00:00.123Z", "2026-12-04T00:00:00-05:00", "2026-12-04T07:00:00.5+02:00",
+        ].allSatisfy { GrokUsage.parseFile(json(fetched: $0)) != nil })
+
+        func state(_ result: GrokFileResult, cache: GrokReading? = nil) -> GrokUsageState {
+            var s = GrokUsageState()
+            s.apply(result, cache: cache, now: now)
+            return s
+        }
+        func fileAged(_ hours: Double) -> GrokReading? {
+            let fetched = ISO8601DateFormatter().string(from: now.addingTimeInterval(-hours * 3600))
+            return GrokUsage.parseFile(json(fetched: fetched))
+        }
+        let old = fileAged(13), fresh = fileAged(11)
+        check("grok file older than 12h is stale", old.map { state(.reading($0)).isStale(now: now) } == true)
+        check("grok fresh file is not stale", fresh.map { state(.reading($0)).isStale(now: now) } == false)
+
+        let cache = GrokUsage.parseCache(blob(expires: live), modified: nil, now: now)
+        check("grok cache fields", cache?.plan == "Premium" && cache?.percentUsed == 31.85
+              && cache?.weekly.percentText == "31.9% used" && cache?.creditsUsd == 2.55
+              && cache?.reset == Date(timeIntervalSince1970: 1_796_918_181_458 / 1000)
+              && cache?.updated == Date(timeIntervalSince1970: 1_796_362_666_975 / 1000))
+        check("grok cache with text in front",
+              GrokUsage.parseCache(Data("xx\n".utf8) + blob(expires: live), modified: nil, now: now) == cache)
+        check("grok expired cache is ignored",
+              GrokUsage.parseCache(blob(expires: 1_796_362_700_000), modified: now, now: now) == nil)
+        check("grok unusable cache is ignored", [
+            Data([0, 255, 123, 7]), Data("{".utf8), Data(#"{"schemaVersion":9,"value":{}}"#.utf8),
+        ].allSatisfy { GrokUsage.parseCache($0, modified: now, now: now) == nil })
+
+        // The cache was read at 05:37:46Z on 2026-12-04.
+        let older = GrokUsage.parseFile(json(fetched: "2026-12-04T05:00:00Z"))
+        let newer = GrokUsage.parseFile(json(fetched: "2026-12-04T06:00:00Z"))
+        let mixed = GrokUsageState.choose(file: older, cache: cache, now: now)
+        check("grok fresher cache wins and keeps the file's bots",
+              mixed?.source == .cache && mixed?.percentUsed == 31.85 && mixed?.bots == older?.bots
+              && mixed?.sharedWithOtherApps == true)
+        check("grok fresher file wins", GrokUsageState.choose(file: newer, cache: cache, now: now) == newer)
+        let unmixed = GrokUsageState.choose(file: old, cache: cache, now: now)
+        check("grok stale file adds nothing to the cache",
+              unmixed?.source == .cache && unmixed?.bots.isEmpty == true && unmixed?.sharedWithOtherApps == false)
+
+        check("grok base32 matches the RFC 4648 sample",
+              GrokUsage.base32("MZXW6YTBOI======") == Data("foobar".utf8))
+        // Base32 of "sand.client.slice.account.grok%7Ctest.weekly-usage.cache".
+        let stem = "onqw4zbomnwgszlooqxhg3djmnss4yldmnxxk3tufztxe33leu3ug5dfon2c453fmvvwy6jnovzwcz3ffzrwcy3imu"
+        let key = Data("sand.client.slice.account.grok%7Ctest.weekly-usage.cache".utf8)
+        check("grok blob name decodes padded and unpadded",
+              GrokUsage.base32(stem) == key && GrokUsage.base32(stem + "======") == key
+              && GrokUsage.isCacheBlob(stem + ".blob") && GrokUsage.isCacheBlob(stem.uppercased() + "======.blob")
+              && !GrokUsage.isCacheBlob(stem + ".json") && !GrokUsage.isCacheBlob("mzxw6.blob")
+              && !GrokUsage.isCacheBlob("sand-secrets.blob") && GrokUsage.base32("not base32!") == nil)
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("am-selftest-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let usage = dir.appendingPathComponent("grok-usage.json")
+        let missing = state(GrokFiles.readUsage(usage), cache: GrokFiles.readCache(dir, now: now))
+        check("grok missing files are no data, not a failure",
+              GrokFiles.readUsage(usage) == .missing && missing.reading == nil && missing.warning == nil)
+
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try blob(expires: live).write(to: dir.appendingPathComponent(stem + ".blob"))
+            check("grok cache is found in its folder", cache != nil && GrokFiles.readCache(dir, now: now) == cache)
+
+            var kept = GrokUsageState()
+            try json(fetched: "2026-12-04T06:00:00Z").write(to: usage)
+            kept.apply(GrokFiles.readUsage(usage), cache: nil, now: now)
+            try Data("{oops".utf8).write(to: usage)
+            kept.apply(GrokFiles.readUsage(usage), cache: nil, now: now)
+            check("grok bad read keeps the last values, stale",
+                  kept.reading == newer && kept.warning != nil && kept.isStale(now: now))
+        } catch {
+            check("grok fixtures written", false)
+        }
+        var gone = state(.missing, cache: cache)
+        gone.apply(.missing, cache: nil, now: now)
+        check("grok lost cache keeps the last values, stale",
+              gone.reading == cache && gone.warning == nil && gone.isStale(now: now))
     }
 
     /// Checks the argument lists only; no command is run.

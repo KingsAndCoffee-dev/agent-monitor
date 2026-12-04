@@ -95,10 +95,10 @@ struct RootView: View {
                             simpleCompactBody(snapshot: snapshot, now: now)
                         }
                     } else if layout.isWide {
-                        detailWideBody(snapshot: snapshot)
+                        detailWideBody(snapshot: snapshot, now: now)
                     } else {
                         tabBar(snapshot: snapshot)
-                        detailBody(snapshot: snapshot)
+                        detailBody(snapshot: snapshot, now: now)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -134,9 +134,10 @@ struct RootView: View {
     }
 
     /// Narrow detailed view: one active tab at a time.
-    private func detailBody(snapshot: ProjectsSnapshot) -> some View {
+    private func detailBody(snapshot: ProjectsSnapshot, now: Date) -> some View {
         ScrollView {
-            Group {
+            VStack(spacing: 6) {
+                GrokUsageCard(state: accounts.grok, now: now)
                 switch shownTab {
                 case .antigravity:
                     SideBySide(columnWidth: 280) {
@@ -165,7 +166,7 @@ struct RootView: View {
     }
 
     /// Wide detailed view (>= 1400 pt): visible columns side by side, each scrolling independently.
-    private func detailWideBody(snapshot: ProjectsSnapshot) -> some View {
+    private func detailWideBody(snapshot: ProjectsSnapshot, now: Date) -> some View {
         HStack(alignment: .top, spacing: 0) {
             ForEach(Array(visibleTabs.enumerated()), id: \.element) { idx, col in
                 if idx > 0 {
@@ -175,6 +176,7 @@ struct RootView: View {
                     columnHeader(col, snapshot: snapshot)
                     ScrollView {
                         VStack(spacing: 6) {
+                            if idx == 0 { GrokUsageCard(state: accounts.grok, now: now) }
                             switch col {
                             case .antigravity:
                                 AgyUsageCard(account: accounts[.antigravity], signIn: { accounts.signIn(.antigravity) })
@@ -220,6 +222,7 @@ struct RootView: View {
                     columnHeader(col, snapshot: snapshot)
                     ScrollView {
                         VStack(spacing: 6) {
+                            if idx == 0 { GrokUsageCard(state: accounts.grok, now: now, compact: true) }
                             switch col {
                             case .antigravity:
                                 simpleAgentCard(for: .antigravity, snapshot: snapshot, now: now)
@@ -245,6 +248,7 @@ struct RootView: View {
         GeometryReader { viewport in
             ScrollView {
                 VStack(spacing: 6) {
+                    GrokUsageCard(state: accounts.grok, now: now, compact: true)
                     ForEach(visibleAgentTabs, id: \.self) { t in
                         simpleAgentCard(for: t, snapshot: snapshot, now: now)
                     }
