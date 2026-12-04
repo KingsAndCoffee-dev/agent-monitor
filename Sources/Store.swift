@@ -1,13 +1,24 @@
 import Foundation
 
-/// The only two commands this app can ever run.
-enum StatusCommand {
-    case agyDaemon, claudeAuth
+/// The only commands this app can ever run.
+enum Command {
+    case agyDaemon, agyUsage, claudeAuth, claudeLogin, claudeLogout
 
-    var tool: String { self == .agyDaemon ? "agy" : "claude" }
-    var arguments: [String] { self == .agyDaemon ? ["remote-control", "status"] : ["auth", "status"] }
+    var tool: String { self == .agyDaemon || self == .agyUsage ? "agy" : "claude" }
+    var arguments: [String] {
+        switch self {
+        case .agyDaemon: return ["remote-control", "status"]
+        case .agyUsage: return ["usage", "--json"]
+        case .claudeAuth: return ["auth", "status"]
+        case .claudeLogin: return ["auth", "login"]     // Claude subscription, the default
+        case .claudeLogout: return ["auth", "logout"]
+        }
+    }
 
-    enum Outcome { case output(Data, exit: Int32), notFound, timedOut, failed }
+    /// Seconds `run` waits. Usage and sign-out may use the network.
+    private var timeout: Double { self == .agyUsage || self == .claudeLogout ? 20 : 5 }
+
+    enum Outcome { case output(Data, errors: Data, exit: Int32), notFound, timedOut, failed }
 
     private final class Buffer {
         private let lock = NSLock()
@@ -19,39 +30,55 @@ enum StatusCommand {
         var value: Data { lock.lock(); defer { lock.unlock() }; return data }
     }
 
-    /// Blocking, up to about 6 s. Call from a background queue only.
-    func run() -> Outcome {
+    /// Collects one output stream until it closes.
+    private final class Capture {
+        let pipe = Pipe()
+        let buffer = Buffer()
+        let eof = DispatchSemaphore(value: 0)
+        init() {
+            pipe.fileHandleForReading.readabilityHandler = { [buffer, eof] h in
+                let d = h.availableData
+                if d.isEmpty { h.readabilityHandler = nil; eof.signal() } else { buffer.append(d) }
+            }
+        }
+        func stop() { pipe.fileHandleForReading.readabilityHandler = nil }
+    }
+
+    /// A process ready to start, or nil if the tool is not installed.
+    func process() -> Process? {
         var env = ProcessInfo.processInfo.environment
         var dirs: [String] = [NSHomeDirectory() + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
         dirs += (env["PATH"] ?? "/usr/bin:/bin").split(separator: ":").map { String($0) }
         env["PATH"] = dirs.joined(separator: ":")
         guard let exe = dirs.map({ $0 + "/" + tool })
-            .first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return .notFound }
-
-        let process = Process(), pipe = Pipe(), buffer = Buffer()
-        let done = DispatchSemaphore(value: 0), eof = DispatchSemaphore(value: 0)
+            .first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return nil }
+        let process = Process()
         process.executableURL = URL(fileURLWithPath: exe)
         process.arguments = arguments
         process.environment = env
         process.currentDirectoryURL = URL(fileURLWithPath: "/")
+        return process
+    }
+
+    /// Blocking, up to `timeout` plus a moment. Call from a background queue only.
+    func run() -> Outcome {
+        guard let process = process() else { return .notFound }
+        let out = Capture(), err = Capture()
+        defer { out.stop(); err.stop() }
+        let done = DispatchSemaphore(value: 0)
         process.standardInput = FileHandle.nullDevice
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
+        process.standardOutput = out.pipe
+        process.standardError = err.pipe
         process.terminationHandler = { _ in done.signal() }
-        let reader = pipe.fileHandleForReading
-        reader.readabilityHandler = { h in
-            let d = h.availableData
-            if d.isEmpty { h.readabilityHandler = nil; eof.signal() } else { buffer.append(d) }
-        }
-        defer { reader.readabilityHandler = nil }
         do { try process.run() } catch { return .failed }
-        if done.wait(timeout: .now() + 5) == .timedOut {
-            process.terminate()     // only our own status query, never the tool's daemon or sessions
+        if done.wait(timeout: .now() + timeout) == .timedOut {
+            process.terminate()     // only our own command, never the tool's daemon or sessions
             if done.wait(timeout: .now() + 1) == .timedOut { kill(process.processIdentifier, SIGKILL) }
             return .timedOut
         }
-        _ = eof.wait(timeout: .now() + 0.5)
-        return .output(buffer.value, exit: process.terminationStatus)
+        _ = out.eof.wait(timeout: .now() + 0.5)
+        _ = err.eof.wait(timeout: .now() + 0.5)
+        return .output(out.buffer.value, errors: err.buffer.value, exit: process.terminationStatus)
     }
 }
 
@@ -322,15 +349,16 @@ final class Store: ObservableObject {
         return out
     }
 
+    /// Command output is never logged, only what went wrong.
+    private func report(_ command: String, _ problem: String) {
+        ErrorLog.shared.log("status", "`\(command)` \(problem)")
+    }
+
     private func refreshCommands() {
         var info = CommandInfo()
-        // Command output is never logged, only what went wrong.
-        func report(_ command: String, _ problem: String) {
-            ErrorLog.shared.log("status", "`\(command)` \(problem)")
-        }
-        let agyName = "agy remote-control status", claudeName = "claude auth status"
-        switch StatusCommand.agyDaemon.run() {
-        case .output(let d, let code):
+        let agyName = "agy remote-control status"
+        switch Command.agyDaemon.run() {
+        case .output(let d, _, let code):
             let state = Parse.daemonState(String(decoding: d, as: UTF8.self))
             info.daemonState = state ?? notAvailable
             if state == nil { report(agyName, "gave no daemon state (exit \(code))") }
@@ -338,19 +366,54 @@ final class Store: ObservableObject {
         case .timedOut: info.daemonState = "Timed out"; report(agyName, "timed out")
         case .failed: info.daemonState = notAvailable; report(agyName, "could not be started")
         }
-        switch StatusCommand.claudeAuth.run() {
-        case .output(let d, let code):
-            // Signed out exits non-zero but still prints readable JSON.
-            info.auth = Parse.auth(d)
-            info.authText = info.auth?.text ?? notAvailable
-            if info.auth?.loggedIn == nil { report(claudeName, "output could not be parsed (exit \(code))") }
-        case .notFound: info.authText = "claude not found"; report(claudeName, "failed: claude not found")
-        case .timedOut: info.authText = "Timed out"; report(claudeName, "timed out")
-        case .failed: info.authText = notAvailable; report(claudeName, "could not be started")
-        }
+        (info.auth, info.authText) = readAuth()
         DispatchQueue.main.async {
             if info != self.commands { self.commands = info }
             self.onChange?()
+        }
+    }
+
+    /// commandQueue only.
+    private func readAuth() -> (AuthStatus?, String) {
+        let name = "claude auth status"
+        switch Command.claudeAuth.run() {
+        case .output(let d, _, let code):
+            // Signed out exits non-zero but still prints readable JSON.
+            let auth = Parse.auth(d)
+            if auth?.loggedIn == nil { report(name, "output could not be parsed (exit \(code))") }
+            return (auth, auth?.text ?? notAvailable)
+        case .notFound: report(name, "failed: claude not found"); return (nil, "claude not found")
+        case .timedOut: report(name, "timed out"); return (nil, "Timed out")
+        case .failed: report(name, "could not be started"); return (nil, notAvailable)
+        }
+    }
+
+    /// commandQueue only. Publishes on the main queue, then calls `done` there.
+    private func publishAuth(then done: @escaping (AuthStatus?) -> Void) {
+        let (auth, text) = readAuth()
+        DispatchQueue.main.async {
+            if auth != self.commands.auth || text != self.commands.authText {
+                var info = self.commands
+                info.auth = auth
+                info.authText = text
+                self.commands = info
+                self.onChange?()
+            }
+            done(auth)
+        }
+    }
+
+    /// An immediate `claude auth status`, used while a sign-in is pending.
+    func checkAuth(then done: @escaping (AuthStatus?) -> Void) {
+        commandQueue.async { self.publishAuth(then: done) }
+    }
+
+    /// Runs `claude auth logout`, then refreshes the status. `done` gets success.
+    func logout(then done: @escaping (Bool) -> Void) {
+        commandQueue.async {
+            var ok = false
+            if case .output(_, _, let code) = Command.claudeLogout.run() { ok = code == 0 }
+            self.publishAuth { _ in done(ok) }
         }
     }
 }

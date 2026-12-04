@@ -283,6 +283,12 @@ enum Fmt {
     }
     private static let timeOnly = formatter("HH:mm:ss")
     private static let dayTime = formatter("MMM d HH:mm")
+    private static let hourMinute = formatter("HH:mm")
+
+    /// A quota reset time, which may be days ahead.
+    static func reset(_ d: Date) -> String {
+        (Calendar.current.isDateInToday(d) ? hourMinute : dayTime).string(from: d)
+    }
 
     static func time(_ d: Date?) -> String {
         guard let d else { return notAvailable }

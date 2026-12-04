@@ -10,8 +10,9 @@ final class LastError: ObservableObject {
 
 struct SettingsView: View {
     @ObservedObject var settings: AppSettings
-    @ObservedObject var accounts: WebAccounts
+    @ObservedObject var accounts: Accounts
     let resetSize: () -> Void
+    let signOutClaude: () -> Void
     @StateObject private var lastError = LastError()
 
     var body: some View {
@@ -20,8 +21,8 @@ struct SettingsView: View {
                 heading("General")
                 Card { general }
                 heading("Accounts")
-                ForEach(WebProvider.allCases, id: \.self) { p in Card { account(p) } }
-                Text("Sign-in happens on the provider's own page. Sessions stay in this app's web data store.")
+                ForEach(Provider.allCases, id: \.self) { p in Card { account(p) } }
+                Text("Sign in opens your default browser. Agent Monitor never sees your password.")
                     .foregroundColor(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 heading("Error log")
                 Card { errorLog }
@@ -60,7 +61,7 @@ struct SettingsView: View {
             }
             .labelsHidden().pickerStyle(.segmented).fixedSize()
         }
-        Text("Web usage pages are read at most every 2 minutes.").foregroundColor(Theme.muted)
+        Text("Antigravity usage is read at most every 2 minutes.").foregroundColor(Theme.muted)
         // The last visible tab cannot be switched off.
         toggle("Show Antigravity tab", $settings.showAntigravity)
             .disabled(settings.showAntigravity && !settings.showClaude)
@@ -76,19 +77,25 @@ struct SettingsView: View {
         Button("Reset window size", action: resetSize)
     }
 
-    @ViewBuilder private func account(_ p: WebProvider) -> some View {
+    @ViewBuilder private func account(_ p: Provider) -> some View {
         let a = accounts[p]
         HStack {
             Text(p.title).font(.system(size: 12, weight: .medium))
             Spacer()
-            Circle().fill(a.warning != nil ? Theme.danger : (a.signedIn ? Theme.success : Theme.warning))
+            Circle().fill(a.warning != nil ? Theme.danger : (a.signedIn == true ? Theme.success : Theme.warning))
                 .frame(width: 7, height: 7)
-            Text(a.statusText)
+            Text(a.detail)
         }
         if let message = a.warning { WarningRow(message: message) }
+        if a.waiting { WaitingText(provider: p) }
         HStack {
             Button("Sign in") { accounts.signIn(p) }
-            Button("Sign out") { accounts.signOut(p) }
+            if p == .claude {
+                Button("Sign out…", action: signOutClaude).disabled(a.signedIn == false)
+            }
+        }
+        if p == .antigravity {
+            Text("To sign out, use the Antigravity app.").foregroundColor(Theme.muted)
         }
     }
 

@@ -21,7 +21,7 @@ enum MonitorTab: String, CaseIterable {
 struct RootView: View {
     @ObservedObject var store: Store
     @ObservedObject var settings: AppSettings
-    @ObservedObject var accounts: WebAccounts
+    @ObservedObject var accounts: Accounts
     let actions: PanelActions
     @AppStorage("selectedTab") private var tab = MonitorTab.antigravity
 
@@ -58,12 +58,10 @@ struct RootView: View {
             VStack(spacing: 6) {
                 switch shownTab {
                 case .antigravity:
-                    WebUsageCard(provider: .antigravity, account: accounts[.antigravity],
-                                 openSettings: actions.openSettings)
+                    AgyUsageCard(account: accounts[.antigravity], signIn: { accounts.signIn(.antigravity) })
                     AgyView(store: store)
                 case .claude:
-                    WebUsageCard(provider: .claude, account: accounts[.claude],
-                                 openSettings: actions.openSettings)
+                    ClaudeAccountCard(account: accounts[.claude], signIn: { accounts.signIn(.claude) })
                     ClaudeView(store: store)
                 }
             }
@@ -77,10 +75,11 @@ struct RootView: View {
             ScrollView {
                 VStack(spacing: 6) {
                     ForEach(visibleTabs, id: \.self) { t in
-                        SimpleAgentCard(title: t.rawValue,
+                        let provider: Provider = t == .claude ? .claude : .antigravity
+                        SimpleAgentCard(title: t.rawValue, provider: provider,
                                         status: t == .claude ? store.claudeStatus : store.agyStatus,
-                                        account: accounts[t == .claude ? .claude : .antigravity],
-                                        openSettings: actions.openSettings)
+                                        account: accounts[provider],
+                                        signIn: { accounts.signIn(provider) })
                     }
                 }
                 .padding(8)
@@ -268,65 +267,6 @@ struct ClaudeView: View {
     }
 }
 
-// MARK: Signed-in web usage
-
-struct WebUsageCard: View {
-    let provider: WebProvider
-    let account: WebAccount
-    let openSettings: () -> Void
-
-    private var source: String { provider == .claude ? "claude.ai" : "Google web page" }
-
-    var body: some View {
-        Card {
-            HStack {
-                Text("Plan usage (\(source))").foregroundColor(Theme.muted)
-                Spacer()
-                if account.signedIn, let updated = account.updated {
-                    Text("\(account.warning == nil ? "Updated" : "Stale, from") \(Fmt.time(updated))")
-                        .foregroundColor(account.warning == nil ? Theme.muted : Theme.warning)
-                }
-            }
-            if let warning = account.warning { WarningRow(message: warning) }
-            if !account.signedIn {
-                Button(action: openSettings) {
-                    Text("Sign in from Settings").foregroundColor(Theme.accent).underline()
-                }
-                .buttonStyle(.plain)
-            } else if let usage = account.usage {
-                values(usage).opacity(account.warning == nil ? 1 : 0.6)
-            } else if account.warning == nil {
-                Text("Loading…").foregroundColor(Theme.muted)
-            }
-        }
-    }
-
-    @ViewBuilder private func values(_ u: WebUsage) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let plan = u.plan { Row("Plan", plan) }
-            if let model = u.model { Row("Model", model) }
-            ForEach(Array(u.limits.enumerated()), id: \.offset) { i, limit in
-                if let group = limit.group, i == 0 || u.limits[i - 1].group != group {
-                    Text(group).fontWeight(.semibold).padding(.top, 2)
-                }
-                limitRow(limit)
-            }
-            if let spend = u.spend { Row(provider == .claude ? "Extra usage" : "Cost", spend) }
-            if let credits = u.credits { Row("AI credits", credits) }
-        }
-    }
-
-    private func limitRow(_ limit: UsageLimit) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Row(limit.name, limit.percentText)
-            UsageBar(used: limit.usedFraction)
-            if let reset = limit.reset {
-                Text("Resets \(reset)").foregroundColor(Theme.muted).font(.system(size: 10))
-            }
-        }
-    }
-}
-
 /// The bar always shows how much has been used.
 struct UsageBar: View {
     let used: Double
@@ -348,9 +288,10 @@ struct UsageBar: View {
 
 struct SimpleAgentCard: View {
     let title: String
+    let provider: Provider
     let status: RunStatus
-    let account: WebAccount
-    let openSettings: () -> Void
+    let account: Account
+    let signIn: () -> Void
 
     var body: some View {
         Card {
@@ -363,22 +304,26 @@ struct SimpleAgentCard: View {
                 Spacer(minLength: 4)
                 Pill(status: status).fixedSize()
             }
-            if !account.signedIn {
-                Button(action: openSettings) {
-                    Text("Sign in").foregroundColor(Theme.accent).underline()
-                }
-                .buttonStyle(.plain)
+            if account.signedIn == false {
+                LinkButton("Sign in", action: signIn)
+            } else if provider == .claude {
+                Text(account.detail).foregroundColor(Theme.muted).lineLimit(1).help(account.detail)
+                UsageLink()
+                if account.signedIn == nil { LinkButton("Sign in", action: signIn) }
             } else if let limit = account.usage?.headline {
                 VStack(alignment: .leading, spacing: 2) {
                     Row([limit.group, limit.name].compactMap { $0 }.joined(separator: ", "), limit.percentText)
                     UsageBar(used: limit.usedFraction)
-                    Text(limit.reset.map { "Resets \($0)" } ?? "Reset time not available")
+                    Text(limit.reset.map { "Resets \(Fmt.reset($0))" } ?? "Reset time not available")
                         .foregroundColor(Theme.muted).font(.system(size: 10)).lineLimit(1)
                 }
                 .opacity(account.warning == nil ? 1 : 0.6)
             } else {
                 Text(account.warning == nil && account.usage == nil ? "Loading…" : "No usage data")
                     .foregroundColor(Theme.muted)
+            }
+            if account.waiting {
+                Text("Waiting for browser sign-in…").foregroundColor(Theme.muted).font(.system(size: 10))
             }
         }
     }

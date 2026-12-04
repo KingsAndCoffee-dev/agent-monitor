@@ -1,6 +1,6 @@
 # Agent Monitor
 
-A small macOS (13+) menu-bar app and floating panel that shows what the Antigravity and Claude Code command-line tools are doing and, after you sign in, your plan usage. It only reads; it never changes anything in either tool or account.
+A small macOS (13+) menu-bar app and floating panel that shows what the Antigravity and Claude Code command-line tools are doing, and your Antigravity plan usage. It only reads, except that **Sign in** and **Sign out** run Claude Code's own sign-in commands when you ask.
 
 ## Install
 
@@ -17,65 +17,52 @@ Build only: `bash build.sh`. Run the self-test: `build-output/AgentMonitor.app/C
 - The button left of the gear switches between detailed and Simple view (see below).
 - Icon color: red = error, yellow = not signed in, green = running, gray = idle or unknown. It follows the local tool status of the visible tabs.
 
-While a Settings or sign-in window is open the app also shows a Dock icon, so that typing and paste work.
+While the Settings window is open the app also shows a Dock icon, so that copy and paste work.
 
 ### Simple view
 
-Off by default. It stacks the visible agents, each with its status, one usage bar, and that limit's reset time. The bar is a used-up limit if there is one, else the fullest session or 5h limit, else the fullest limit. An agent that is not signed in shows a **Sign in** link, and a triangle marks a source warning (hover for the text). The panel's height fits the content. Turning it off restores the detailed size. The choice is remembered, and the menu-bar tooltip lists each agent's status.
+Off by default. It stacks the visible agents, each with its status. Antigravity adds one usage bar and that limit's reset time: a used-up limit if there is one, else the fullest 5h limit, else the fullest limit. Claude adds its sign-in status and a **Usage: open in browser** link. An agent that is not signed in shows a **Sign in** link, and a triangle marks a warning (hover for the text). The panel's height fits the content. Turning it off restores the detailed size. The choice is remembered, and the menu-bar tooltip lists each agent's status.
 
 ## Settings
 
 | Setting | Effect (applied immediately) |
 | --- | --- |
-| Refresh every 5 / 10 / 30 / 60 s | Local files are read at this interval, the two status commands at most every 30 s, and web usage pages at most every 2 minutes. |
-| Show Antigravity / Claude tab | At least one stays visible. A hidden tab's web page is not read. |
+| Refresh every 5 / 10 / 30 / 60 s | Local files are read at this interval, the two status commands at most every 30 s, and `agy usage --json` at most every 2 minutes (more often only while a sign-in is pending). |
+| Show Antigravity / Claude tab | At least one stays visible. With the Antigravity tab hidden, `agy usage` is not run on the schedule. |
 | Launch at login | Writes or removes `~/Library/LaunchAgents/local.agentmonitor.plist`, with the same content as `install.sh --login`. It starts the copy in `~/Applications`, so install that first. |
 | Always on top (pinned) | The same state as the push pin. |
 | Simple view | The same state as the header button. |
 | Reset window size | Restores the default panel size. |
-| Accounts | Status, Sign in and Sign out for Claude and Antigravity. |
+| Accounts | Status and Sign in for Claude and Antigravity; Sign out for Claude. |
 | Error log | Open it, see the last line, or clear it. |
 
-## Plan usage (sign-in)
+## Sign in and out
 
-**Sign in** opens the provider's own page in a window inside the app. The window shows the host you are typing into. **Sign out** deletes that provider's cookies and other website data from the app. Once signed in, the app loads the usage page in an invisible web view, reads its visible text, and keeps only the fields below. If a read fails, the tab shows a warning and keeps the last good values, marked stale.
+**Sign in** (in Settings, a tab, or Simple view) uses your default desktop browser. The app has no sign-in window of its own, no web view, no saved passwords, and no website cookie store.
 
-| | Claude | Antigravity |
-| --- | --- | --- |
-| Sign-in page | `https://claude.ai/login` | `https://accounts.google.com/ServiceLogin`, continuing to `https://antigravity.google.com/` |
-| Usage page | `https://claude.ai/settings/usage` | `https://antigravity.google.com/`, then `https://one.google.com/ai` |
-| Fields | Plan, current session and weekly % used with reset times, extra-usage amounts | Plan, Gemini and Claude/GPT weekly and 5h limits with reset times, model, money spent, AI credits |
-| Change URLs in | `Sources/ClaudeScraper.swift` | `Sources/AntigravityScraper.swift` |
+- **Claude:** the app runs `claude auth login` (the Claude subscription sign-in), which opens the browser. If that command cannot be run, the app opens `https://claude.ai/login` instead and says so; signing in on the website alone does not sign in Claude Code. The app checks `claude auth status` every 5 s for up to 5 minutes. A sign-in command still running after 5 minutes is stopped.
+- **Antigravity:** `agy` has no sign-in subcommand, so the app opens Google's sign-in page, continuing to `https://antigravity.google.com/`, then checks `agy usage --json` every 5 s for up to 5 minutes. Signing in to the website may not sign in the `agy` tool. If the status does not change, sign in from the Antigravity app or by running `agy` in Terminal.
+- **Sign out:** for Claude, after you confirm, the app runs `claude auth logout`, which signs Claude Code out on this Mac. There is no Antigravity sign-out here; use the Antigravity app.
 
-The text parsers are in `Sources/WebParsers.swift`.
+## Plan usage
+
+- **Antigravity:** from `agy usage --json`: each model group's weekly and 5h limits, percent remaining, and reset time. A reset time of 1970-01-01 is treated as none. Only the figures under `command.data.groups` are used. If a read fails, the tab shows a warning and keeps the last good values, marked stale.
+- **Claude:** the CLI has no usage or quota command, so the app shows no figures. It shows the plan status from `claude auth status` and a **Usage: open in browser** link to `https://claude.ai/settings/usage`.
+
+The parser is in `Sources/Usage.swift`; the addresses are in `Sources/Accounts.swift`.
 
 **What is not verified**
 
-- **Antigravity usage pages are unverified.** Neither address is confirmed to show quota. Antigravity's documentation puts quota in the app's Settings page and in the CLI's `/usage` panel. `antigravity.google.com` is the Remote Control web app, which may need a connected machine and further clicks to reach that page. Expect a "no quota data found" warning unless one of these pages shows it directly. The parser follows the documented labels and has been tested only on sample text.
-- **The Claude usage page has not been tested against a real signed-in account.** The address is the known one, but the parser has been tested only on sample text, so a wording or layout change can produce a warning.
-- Sign-in in an embedded web view has not been tested. Google or Claude may refuse it. Passkeys may not work there, and an emailed Claude sign-in link opens in your normal browser, not in the app.
+- The `agy usage --json` parser has been tested only on sample output. A signed-out `agy` has not been observed: it is recognised by phrases such as "not signed in" or "authentication required", and anything else is shown as a read failure.
+- Neither browser sign-in has been run end to end.
 
-On macOS 14 and later each provider has its own web data store. On macOS 13 both use the app's default store, and sign out removes data by domain.
+### Left over from earlier versions
 
-### Saved passwords
-
-The sign-in windows and their popups have their own password save and fill, because an embedded web view does not get Safari's iCloud Keychain AutoFill. Passwords saved in Safari or the Passwords app are not read.
-
-- After you submit a password on `claude.ai`, `accounts.google.com` or `google.com`, the app asks **Save password for <host>?** Nothing is saved unless you choose **Save**.
-- When a sign-in page has a saved login, **Fill saved login** appears at the top right of the window. Nothing is filled until you click it. On Google's two-step page, click it once for the email and again for the password.
-- Items are Keychain internet passwords named **Agent Monitor (host)**. Delete them in Keychain Access. Sign out does not remove them.
-- The app is signed ad hoc, so after a rebuild macOS may ask you to allow it to read a saved password.
-- Claude's sign-in is normally an emailed link or Google, so there may be no Claude password to save.
-
-Credentials are never written to the error log, preferences, files, or standard output.
-
-### Google One Tap
-
-The sign-in windows block Google's automatic "Sign in with Google" prompt: its frames are blocked and `google.accounts.id.prompt` is made to do nothing. The GSI library and the official button are not blocked, so **Continue with Google** should still work. This has not been tested with a real sign-in. The rules are in `Sources/OneTapBlock.swift`.
+Earlier versions signed in inside the app. This version does not read or delete what they stored: any Keychain items named **Agent Monitor (host)** (delete them in Keychain Access) and website data kept by the app under `~/Library/WebKit`.
 
 ## Error log
 
-`~/Library/Logs/AgentMonitor/errors.log`, one `time [source] message` line per error with the local UTC offset. It covers failed sign-ins, usage read and parse failures, file read errors, and status command failures. It holds no page content. The same error is written at most once per 10 minutes, with a repeat count when it is next written. At about 1 MB it is moved to `errors.log.1`, replacing the previous one.
+`~/Library/Logs/AgentMonitor/errors.log`, one `time [source] message` line per error with the local UTC offset. It covers failed sign-ins and sign-outs, usage read and parse failures, file read errors, and status command failures. It holds no command output. The same error is written at most once per 10 minutes, with a repeat count when it is next written. At about 1 MB it is moved to `errors.log.1`, replacing the previous one.
 
 ## What the values mean
 
@@ -88,9 +75,9 @@ The sign-in windows block Google's automatic "Sign in with Google" prompt: its f
 
 ## Privacy
 
-- The app makes network requests only through its embedded web views, to claude.ai and Google/Antigravity pages, for sign-in and signed-in usage. Those pages load their own resources as they would in a browser. Nothing is loaded for a provider until you sign in to it.
+- The app itself does not load claude.ai or Google pages and makes no network requests of its own. It only runs the documented command-line tools and asks macOS to open addresses in your default browser.
+- The only commands it runs are `agy remote-control status`, `agy usage --json`, `claude auth status`, and, when you ask, `claude auth login` and `claude auth logout`. Those tools make their own network requests.
+- It stores no passwords. It does not read browser cookies, browser password stores, Keychain items, or sign-in tokens. The output of `claude auth login` is discarded.
 - Nothing else leaves the Mac. The app has no server, analytics, or update check of its own.
-- It stores a password only when you choose Save, and only in the macOS Keychain. Sign-in windows never log credentials. Sessions stay in the WKWebView website data store, and the app does not read cookie values or tokens. Outside the Keychain it saves only a yes/no "signed in" flag per provider.
-- Usage values are kept in memory only. Page text and HTML are never saved or logged.
+- Usage values are kept in memory only. Command output is never saved or logged.
 - It keeps no prompts or Claude replies, and hides email addresses. The Antigravity tab shows one short line of the last error or response.
-- The only commands it runs are `agy remote-control status` and `claude auth status`. Those tools may make their own network requests.

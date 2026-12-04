@@ -38,7 +38,7 @@ final class HostView: NSHostingView<RootView> {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings: AppSettings
     private let store: Store
-    private let accounts: WebAccounts
+    private let accounts: Accounts
     private let defaults = UserDefaults.standard
     private let frameName = "AgentMonitorPanel"     // AppKit saves this frame in UserDefaults
     static let showNote = Notification.Name("local.agentmonitor.show")
@@ -59,8 +59,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     override init() {
         let settings = AppSettings()
         self.settings = settings
-        store = Store(settings: settings)
-        accounts = WebAccounts(settings: settings)
+        let store = Store(settings: settings)
+        self.store = store
+        accounts = Accounts(settings: settings, store: store)
         super.init()
     }
 
@@ -85,6 +86,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        accounts.stopLogin()
+    }
+
     /// Each publisher also delivers the current value, so this starts everything.
     private func observeSettings() {
         // @Published fires before the value is stored; receiving on the main
@@ -104,7 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.$showAntigravity.combineLatest(settings.$showClaude).receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.updateIcon()
-                self?.accounts.refreshMissing()
+                self?.accounts.refreshIfDue()
             }
             .store(in: &subscriptions)
         settings.$simpleView.removeDuplicates().receive(on: DispatchQueue.main)
@@ -224,12 +229,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.titlebarSeparatorStyle = .none
         window.contentMinSize = NSSize(width: 360, height: 320)
         let host = NSHostingView(rootView: SettingsView(
-            settings: settings, accounts: accounts, resetSize: { [weak self] in self?.resetPanelSize() }))
+            settings: settings, accounts: accounts, resetSize: { [weak self] in self?.resetPanelSize() },
+            signOutClaude: { [weak self] in self?.confirmClaudeSignOut() }))
         host.sizingOptions = []
         host.frame = NSRect(origin: .zero, size: size)
         window.contentView = host
         window.center()
         return window
+    }
+
+    private func confirmClaudeSignOut() {
+        guard let window = settingsWindow else { return }
+        let alert = NSAlert()
+        alert.messageText = "Sign Claude Code out on this Mac?"
+        alert.informativeText = "This runs `claude auth logout`. Claude Code in Terminal and anything else "
+            + "that uses this sign-in will be signed out too."
+        alert.addButton(withTitle: "Cancel")        // first, so Return does not sign out
+        alert.addButton(withTitle: "Sign Out")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertSecondButtonReturn { self?.accounts.signOutClaude() }
+        }
     }
 
     /// Restores the default size, keeping the top-left corner where it is.

@@ -1,137 +1,258 @@
 import AppKit
+import Combine
 
-struct WebAccount: Equatable {
-    var signedIn = false
-    var usage: WebUsage?        // last good values
-    var updated: Date?
-    var warning: String?        // newest failure; any shown values are then stale
+enum Provider: String, CaseIterable {
+    case claude, antigravity
 
-    var statusText: String { warning != nil ? "Error" : (signedIn ? "Signed in" : "Not signed in") }
+    var title: String { self == .claude ? "Claude" : "Antigravity" }
 }
 
-/// Sign-in state and periodic usage reads. Only a yes/no "signed in" flag is
-/// saved; nothing is loaded for a provider until the user has signed in.
-@MainActor
-final class WebAccounts: ObservableObject {
-    static let minimumInterval = 120
+/// Every address the app asks the default browser to open. The app itself loads none of them.
+enum Links {
+    /// Used only if `claude auth login` cannot be run.
+    static let claudeSignIn = URL(string: "https://claude.ai/login")!
+    static let claudeUsage = URL(string: "https://claude.ai/settings/usage")!
+    /// Google sign-in that continues to the Antigravity web app.
+    static let antigravitySignIn = URL(string:
+        "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fantigravity.google.com%2F")!
+}
 
-    @Published private(set) var accounts: [WebProvider: WebAccount] = [:]
+struct Account: Equatable {
+    var signedIn: Bool?         // nil: not known
+    var detail = "Checking…"    // status line
+    var usage: QuotaUsage?      // last good values; Antigravity only
+    var updated: Date?
+    var warning: String?        // newest failure; any shown values are then stale
+    var waiting = false         // a browser sign-in is being watched for
+}
+
+/// Sign-in through the default browser, and the Antigravity quota. Claude's state
+/// comes from the store's `claude auth status`.
+@MainActor
+final class Accounts: ObservableObject {
+    static let usageInterval: TimeInterval = 120
+    private static let signInWindow: TimeInterval = 300
+    private static let pollNanoseconds: UInt64 = 5_000_000_000
+
+    @Published private(set) var accounts: [Provider: Account] = [:]
 
     private let settings: AppSettings
-    private let defaults = UserDefaults.standard
-    private var tasks: [WebProvider: Task<Void, Never>] = [:]
-    private var signInWindows: [WebProvider: SignInController] = [:]
-    private var clearing: Set<WebProvider> = []
+    private let store: Store
+    private let usageQueue = DispatchQueue(label: "agentmonitor.usage", qos: .utility)
     private var timer: Timer?
+    private var lastUsageRead = Date.distantPast
+    private var readingUsage = false
+    private var polls: [Provider: Task<Void, Never>] = [:]
+    private var login: Process?     // our running `claude auth login`
+    private var subscription: AnyCancellable?
 
-    init(settings: AppSettings) {
+    init(settings: AppSettings, store: Store) {
         self.settings = settings
-        for p in WebProvider.allCases {
-            accounts[p] = WebAccount(signedIn: defaults.bool(forKey: Self.key(p)))
+        self.store = store
+        for p in Provider.allCases { accounts[p] = Account() }
+        // dropFirst: the starting value only says "Checking…".
+        subscription = store.$commands.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] info in
+            Task { @MainActor in self?.apply(info) }
         }
     }
 
-    subscript(_ p: WebProvider) -> WebAccount { accounts[p] ?? WebAccount() }
+    subscript(_ p: Provider) -> Account { accounts[p] ?? Account() }
 
-    private static func key(_ p: WebProvider) -> String { "webSignedIn." + p.rawValue }
-
-    private func visible(_ p: WebProvider) -> Bool {
-        p == .claude ? settings.showClaude : settings.showAntigravity
+    private func update(_ p: Provider, _ change: (inout Account) -> Void) {
+        var a = self[p]
+        change(&a)
+        if a != self[p] { accounts[p] = a }
     }
 
-    // MARK: Refresh
+    private func apply(_ info: CommandInfo) {
+        update(.claude) { a in
+            if info.auth?.loggedIn == true && a.signedIn != true { a.warning = nil }
+            a.signedIn = info.auth?.loggedIn
+            a.detail = info.authText
+        }
+    }
+
+    // MARK: Antigravity usage
 
     func schedule(every seconds: Int) {
         timer?.invalidate()
-        let t = Timer(timeInterval: TimeInterval(max(seconds, Self.minimumInterval)), repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refreshAll() }
+        let t = Timer(timeInterval: TimeInterval(seconds), repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshIfDue() }
         }
-        t.tolerance = 5
+        t.tolerance = 1
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        refreshIfDue()
     }
 
-    func refreshAll() {
-        for p in WebProvider.allCases where visible(p) { refresh(p) }
+    /// `agy usage` uses the network, so the normal refresh runs it at most every 2 minutes.
+    func refreshIfDue() {
+        guard settings.showAntigravity, !readingUsage, polls[.antigravity] == nil,
+              Date().timeIntervalSince(lastUsageRead) >= Self.usageInterval else { return }
+        readingUsage = true     // set now, so a second call cannot start another read
+        Task { _ = await readUsage() }
     }
 
-    /// Reads providers that have no values yet, for example after a tab is shown again.
-    func refreshMissing() {
-        for p in WebProvider.allCases where visible(p) && self[p].updated == nil { refresh(p) }
-    }
-
-    private func refresh(_ p: WebProvider) {
-        guard self[p].signedIn, tasks[p] == nil, signInWindows[p] == nil, !clearing.contains(p) else { return }
-        tasks[p] = Task { [weak self] in
-            let result = await PageScrape(config: p.config).run()
-            // A cancelled read belongs to a session that was signed out or replaced.
-            guard let self, !Task.isCancelled else { return }
-            self.tasks[p] = nil
-            self.apply(result, to: p)
+    /// Returns true when the command showed a signed-in account.
+    private func readUsage() async -> Bool {
+        readingUsage = true
+        lastUsageRead = Date()
+        let queue = usageQueue
+        let result: UsageResult = await withCheckedContinuation { done in
+            queue.async {
+                switch Command.agyUsage.run() {
+                case .output(let out, let errors, let code):
+                    done.resume(returning: AgyUsage.parse(out, errors: errors, exit: code))
+                case .notFound: done.resume(returning: .failed("agy not found"))
+                case .timedOut: done.resume(returning: .failed("timed out"))
+                case .failed: done.resume(returning: .failed("agy could not be started"))
+                }
+            }
         }
+        readingUsage = false
+        apply(result)
+        if case .usage = result { return true }
+        return false
     }
 
-    private func apply(_ result: WebParse, to p: WebProvider) {
-        var a = self[p]
-        switch result {
-        case .usage(let usage):
-            a.usage = usage
-            a.updated = Date()
-            a.warning = nil
-        case .notSignedIn:
-            ErrorLog.shared.log("\(p.rawValue)-web", "session is not signed in; sign in again from Settings")
-            a = WebAccount()
-            defaults.set(false, forKey: Self.key(p))
-        case .failed(let reason):
-            ErrorLog.shared.log("\(p.rawValue)-web", "usage read failed: " + reason)
-            a.warning = reason
+    private func apply(_ result: UsageResult) {
+        func report(_ problem: String) {
+            ErrorLog.shared.log("antigravity-usage", "`agy usage --json` " + problem)
         }
-        accounts[p] = a
-    }
-
-    private func cancel(_ p: WebProvider) {
-        tasks[p]?.cancel()
-        tasks[p] = nil
+        update(.antigravity) { a in
+            switch result {
+            case .usage(let usage):
+                a.signedIn = true
+                a.detail = "Signed in"
+                a.usage = usage
+                a.updated = Date()
+                a.warning = nil
+            case .notSignedIn:
+                // Expected while waiting for the browser, so not logged then.
+                if !a.waiting { report("says not signed in") }
+                a.signedIn = false
+                a.detail = "Not signed in"
+                a.usage = nil
+                a.updated = nil
+                a.warning = nil
+            case .failed(let reason):
+                report("failed: " + reason)
+                if a.signedIn == nil { a.detail = notAvailable }
+                a.warning = "usage read failed: " + reason
+            }
+        }
     }
 
     // MARK: Sign in and out
 
-    func signIn(_ p: WebProvider) {
-        if let open = signInWindows[p] {
-            open.focus()
+    func signIn(_ p: Provider) {
+        polls[p]?.cancel()
+        update(p) { $0.waiting = true; $0.warning = nil }
+        // Registered first, so a failure reported while opening is kept.
+        polls[p] = Task { [weak self] in
+            let deadline = Date().addingTimeInterval(Self.signInWindow)
+            var signedIn = false
+            while !signedIn && Date() < deadline {
+                do { try await Task.sleep(nanoseconds: Self.pollNanoseconds) } catch { return }
+                guard let self else { return }
+                signedIn = await self.checkSignedIn(p)
+                if Task.isCancelled { return }
+            }
+            self?.finishPolling(p, signedIn: signedIn)
+        }
+        switch p {
+        case .claude: startClaudeLogin()
+        case .antigravity: open(Links.antigravitySignIn, for: p)
+        }
+    }
+
+    private func checkSignedIn(_ p: Provider) async -> Bool {
+        if p == .antigravity { return await readUsage() }
+        let store = store
+        return await withCheckedContinuation { done in
+            store.checkAuth { auth in done.resume(returning: auth?.loggedIn == true) }
+        }
+    }
+
+    private func finishPolling(_ p: Provider, signedIn: Bool) {
+        polls[p] = nil
+        update(p) { $0.waiting = false }
+        guard !signedIn else { return }
+        ErrorLog.shared.log("\(p.rawValue)-signin", "no sign-in detected within 5 minutes")
+        update(p) { $0.warning = "no sign-in detected within 5 minutes" }
+    }
+
+    private func open(_ url: URL, for p: Provider) {
+        guard !NSWorkspace.shared.open(url) else { return }
+        ErrorLog.shared.log("\(p.rawValue)-signin", "could not open the default browser")
+        update(p) { $0.warning = "could not open the default browser" }
+    }
+
+    /// `claude auth login` opens the default browser itself. Its output can hold
+    /// sign-in addresses, so it is discarded.
+    private func startClaudeLogin() {
+        stopLogin()
+        guard let process = Command.claudeLogin.process() else {
+            fallBackToWebsite("claude not found")
             return
         }
-        guard !clearing.contains(p) else { return }
-        cancel(p)
-        accounts[p]?.warning = nil
-        let controller = SignInController(config: p.config)
-        controller.onSignedIn = { [weak self] in self?.signedIn(p) }
-        controller.onError = { [weak self] message in
-            ErrorLog.shared.log("\(p.rawValue)-signin", message)
-            self?.accounts[p]?.warning = "sign-in " + message
+        // An open pipe: end-of-file on input could end the command early.
+        process.standardInput = Pipe()
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let started = Date()
+        process.terminationHandler = { [weak self] ended in
+            let code = ended.terminationStatus
+            Task { @MainActor in
+                guard let self, self.login === ended else { return }    // not one we stopped
+                self.login = nil
+                guard code != 0 else { return }
+                // Failing at once means the browser was probably never opened.
+                if Date().timeIntervalSince(started) < 5 {
+                    self.fallBackToWebsite("`claude auth login` failed (exit \(code))")
+                } else {
+                    ErrorLog.shared.log("claude-signin", "`claude auth login` ended with exit \(code)")
+                }
+            }
         }
-        controller.onClose = { [weak self] in self?.signInWindows[p] = nil }
-        signInWindows[p] = controller
-        controller.open()
+        login = process
+        do { try process.run() } catch {
+            login = nil
+            fallBackToWebsite("claude could not be started")
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.signInWindow) { [weak self] in
+            Task { @MainActor in
+                if let self, self.login === process { self.stopLogin() }
+            }
+        }
     }
 
-    private func signedIn(_ p: WebProvider) {
-        defaults.set(true, forKey: Self.key(p))
-        accounts[p] = WebAccount(signedIn: true)
-        signInWindows[p]?.close()
-        signInWindows[p] = nil
-        refresh(p)
+    private func fallBackToWebsite(_ reason: String) {
+        ErrorLog.shared.log("claude-signin", reason + "; opening claude.ai instead")
+        update(.claude) { $0.warning = reason + ". Signing in on claude.ai does not sign in Claude Code." }
+        open(Links.claudeSignIn, for: .claude)
     }
 
-    func signOut(_ p: WebProvider) {
-        cancel(p)
-        signInWindows[p]?.close()
-        signInWindows[p] = nil
-        defaults.set(false, forKey: Self.key(p))
-        accounts[p] = WebAccount()
-        clearing.insert(p)
-        WebSession.clear(p.config) { [weak self] in
-            self?.clearing.remove(p)
+    /// Ends only the sign-in command this app started.
+    func stopLogin() {
+        let process = login
+        login = nil
+        if let process, process.isRunning { process.terminate() }
+    }
+
+    /// The caller must have confirmed this: it signs Claude Code out on this Mac.
+    func signOutClaude() {
+        polls[.claude]?.cancel()
+        polls[.claude] = nil
+        stopLogin()
+        update(.claude) { $0.waiting = false; $0.warning = nil }
+        store.logout { [weak self] ok in
+            guard !ok else { return }
+            Task { @MainActor in
+                ErrorLog.shared.log("claude-signout", "`claude auth logout` failed")
+                self?.update(.claude) { $0.warning = "sign-out failed" }
+            }
         }
     }
 }
