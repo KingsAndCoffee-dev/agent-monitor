@@ -189,7 +189,7 @@ struct AgyFiles: Equatable {
 struct ClaudeFiles: Equatable {
     var runs: [ClaudeRun] = []          // newest first, at most 5
     var todayCost: Double?
-    var transcripts: [Transcript] = []  // newest first, at most 3
+    var transcripts: [Transcript] = []  // newest first, at most 10 (up to 2 per project)
     var running = false
 
     /// Show whichever source is newer; a live session always wins.
@@ -340,21 +340,34 @@ final class Store: ObservableObject {
         out.runs = Array(all.prefix(5))
         out.todayCost = ClaudeFiles.sum(all.filter { Calendar.current.isDateInToday($0.modified) })
 
-        let root = NSHomeDirectory() + "/.claude/projects"
+        let home = NSHomeDirectory()
+        let root = home + "/.claude/projects"
         let dirs = Files.names(root)
-        let newest = Array(dirs.flatMap { d in Files.list(root + "/" + d) { $0.hasSuffix(".jsonl") } }
-            .sorted { $0.modified > $1.modified }.prefix(3))
-        transcripts.keep(only: newest)
-        out.transcripts = newest.compactMap { f in
-            transcripts.get(f) { f in
+        var candidates: [(dir: String, file: FileInfo)] = []
+        for d in dirs {
+            // Keep up to 2 newest sessions per project so concurrent same-repo sessions are visible.
+            for f in Files.list(root + "/" + d, where: { $0.hasSuffix(".jsonl") }).prefix(2) {
+                candidates.append((d, f))
+            }
+        }
+        candidates.sort { $0.file.modified > $1.file.modified }
+        let selected = Array(candidates.prefix(10))
+        transcripts.keep(only: selected.map(\.file))
+        out.transcripts = selected.compactMap { entry in
+            transcripts.get(entry.file) { f in
                 guard let t = Files.tailText(f, bytes: 262_144) else { return nil }
                 var parsed = Parse.transcript(t.text, truncated: t.truncated)
                 parsed.id = String((f.path as NSString).lastPathComponent.prefix(8))
                 parsed.modified = f.modified
+                if parsed.projectKey == nil,
+                   let proj = Parse.projectFromClaudeFolder(entry.dir, home: home) {
+                    parsed.projectKey = proj.key
+                    parsed.projectName = proj.name
+                }
                 return parsed
             }
         }
-        out.running = newest.first.map { now.timeIntervalSince($0.modified) <= 90 } ?? false
+        out.running = selected.first.map { now.timeIntervalSince($0.file.modified) <= 90 } ?? false
         return out
     }
 

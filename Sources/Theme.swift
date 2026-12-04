@@ -16,6 +16,10 @@ enum Theme {
     static let panelMin = NSSize(width: 320, height: 260)
     static let simpleMin = NSSize(width: 250, height: 80)
     static let settingsMin = NSSize(width: 360, height: 320)
+    /// Width at which tabs switch to three independently scrolling columns.
+    static let wideSplitWidth: CGFloat = 1400
+    /// Minimum width to show the trailing "Log <time>" timestamp in the bottom daemon bar.
+    static let daemonLogUpdatedMinWidth: CGFloat = 380
 
     static func color(_ s: RunStatus) -> Color {
         switch s {

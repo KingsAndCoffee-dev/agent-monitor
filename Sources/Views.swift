@@ -14,8 +14,33 @@ private struct OverflowKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value += nextValue() }
 }
 
+/// Passive panel width reader so RootView does not wrap its layout in a rigid GeometryReader frame.
+private struct PanelWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// Tracks width-threshold layout flags without @State (whose macro plugin CLT does not ship).
+final class PanelLayoutState: ObservableObject {
+    @Published private(set) var isWide: Bool
+    @Published private(set) var showLogUpdated: Bool
+
+    init(initialWidth: CGFloat = 0) {
+        self.isWide = initialWidth >= Theme.wideSplitWidth
+        self.showLogUpdated = initialWidth >= Theme.daemonLogUpdatedMinWidth
+    }
+
+    func update(width: CGFloat) {
+        guard width > 0 else { return }
+        let wide = width >= Theme.wideSplitWidth
+        if wide != isWide { isWide = wide }
+        let showLog = width >= Theme.daemonLogUpdatedMinWidth
+        if showLog != showLogUpdated { showLogUpdated = showLog }
+    }
+}
+
 enum MonitorTab: String, CaseIterable {
-    case antigravity = "Antigravity", claude = "Claude Code"
+    case antigravity = "Antigravity", claude = "Claude Code", projects = "Projects"
 }
 
 struct RootView: View {
@@ -24,28 +49,69 @@ struct RootView: View {
     @ObservedObject var accounts: Accounts
     let actions: PanelActions
     @AppStorage("selectedTab") private var tab = MonitorTab.antigravity
+    @StateObject private var layout: PanelLayoutState
+
+    init(store: Store, settings: AppSettings, accounts: Accounts, actions: PanelActions, initialWidth: CGFloat = 0) {
+        self.store = store
+        self.settings = settings
+        self.accounts = accounts
+        self.actions = actions
+        _layout = StateObject(wrappedValue: PanelLayoutState(initialWidth: initialWidth))
+    }
 
     private var visibleTabs: [MonitorTab] {
-        MonitorTab.allCases.filter { $0 == .claude ? settings.showClaude : settings.showAntigravity }
+        MonitorTab.allCases.filter {
+            switch $0 {
+            case .antigravity: return settings.showAntigravity
+            case .claude: return settings.showClaude
+            case .projects: return true
+            }
+        }
+    }
+
+    private var visibleAgentTabs: [MonitorTab] {
+        visibleTabs.filter { $0 != .projects }
     }
 
     /// The saved choice, unless that tab is now hidden.
     private var shownTab: MonitorTab {
-        visibleTabs.contains(tab) ? tab : visibleTabs.first ?? .antigravity
+        visibleTabs.contains(tab) ? tab : visibleTabs.first ?? .projects
     }
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            if settings.simpleView {
-                simpleBody
-            } else {
-                tabBar
-                detailBody
+            // Store publishes only on file changes, so ages and stuck timers tick every 5s.
+            TimelineView(.periodic(from: .now, by: 5)) { context in
+                let now = context.date
+                let snapshot = ProjectMonitor.analyze(
+                    agy: store.agy, claude: store.claude, now: now,
+                    showAntigravity: settings.showAntigravity, showClaude: settings.showClaude)
+                VStack(spacing: 0) {
+                    if settings.simpleView {
+                        if layout.isWide {
+                            simpleWideBody(snapshot: snapshot, now: now)
+                        } else {
+                            simpleCompactBody(snapshot: snapshot, now: now)
+                        }
+                    } else if layout.isWide {
+                        detailWideBody(snapshot: snapshot)
+                    } else {
+                        tabBar(snapshot: snapshot)
+                        detailBody(snapshot: snapshot)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            DaemonStatusBar(store: store, showLogUpdated: layout.showLogUpdated)
         }
         .frame(minWidth: minSize.width, maxWidth: .infinity,
                minHeight: minSize.height, maxHeight: .infinity)
+        .background(GeometryReader { geo in
+            Color.clear.preference(key: PanelWidthKey.self, value: geo.size.width)
+        })
+        .onPreferenceChange(PanelWidthKey.self) { layout.update(width: $0) }
         .background(GlassBackground(cornerRadius: 10))
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .foregroundColor(Theme.text)
@@ -56,49 +122,162 @@ struct RootView: View {
 
     private var minSize: NSSize { settings.simpleView ? Theme.simpleMin : Theme.panelMin }
 
-    /// The account card beside the run cards when wide, above them when narrow.
-    private var detailBody: some View {
-        ScrollView {
-            SideBySide(columnWidth: 280) {
-                switch shownTab {
-                case .antigravity:
-                    AgyUsageCard(account: accounts[.antigravity], signIn: { accounts.signIn(.antigravity) })
-                    VStack(spacing: 6) { AgyView(store: store) }
-                case .claude:
-                    ClaudeAccountCard(account: accounts[.claude], signIn: { accounts.signIn(.claude) })
-                    VStack(spacing: 6) { ClaudeView(store: store) }
-                }
-            }
-            .padding(8)
+    private func dotColor(for t: MonitorTab, snapshot: ProjectsSnapshot) -> Color {
+        switch t {
+        case .antigravity: return Theme.color(store.agyStatus)
+        case .claude: return Theme.color(store.claudeStatus)
+        case .projects:
+            if snapshot.warnings.contains(where: { $0.severity == .danger }) { return Theme.danger }
+            if !snapshot.warnings.isEmpty { return Theme.warning }
+            return snapshot.inProgress.isEmpty ? Theme.muted : Theme.success
         }
     }
 
-    /// Every visible agent, side by side when wide, else stacked.
-    private var simpleBody: some View {
-        GeometryReader { viewport in
-            ScrollView {
-                SideBySide(columnWidth: 250) {
-                    ForEach(visibleTabs, id: \.self) { t in
-                        let provider: Provider = t == .claude ? .claude : .antigravity
-                        let agy = store.agy, claude = store.claude
-                        SimpleAgentCard(title: t.rawValue, provider: provider,
-                                        status: t == .claude ? store.claudeStatus : store.agyStatus,
-                                        account: accounts[provider],
-                                        signIn: { accounts.signIn(provider) },
-                                        activity: { now in
-                                            t == .claude ? RecentActivity.line(claude: claude, now: now)
-                                                : RecentActivity.line(agy: agy, now: now)
-                                        })
+    /// Narrow detailed view: one active tab at a time.
+    private func detailBody(snapshot: ProjectsSnapshot) -> some View {
+        ScrollView {
+            Group {
+                switch shownTab {
+                case .antigravity:
+                    SideBySide(columnWidth: 280) {
+                        AgyUsageCard(account: accounts[.antigravity], signIn: { accounts.signIn(.antigravity) })
+                        VStack(spacing: 6) {
+                            AgyView(store: store, warnings: snapshot.warnings(for: .antigravity))
+                        }
+                    }
+                case .claude:
+                    SideBySide(columnWidth: 280) {
+                        ClaudeAccountCard(account: accounts[.claude], signIn: { accounts.signIn(.claude) })
+                        VStack(spacing: 6) {
+                            ClaudeView(store: store, warnings: snapshot.warnings(for: .claude))
+                        }
+                    }
+                case .projects:
+                    VStack(spacing: 6) {
+                        ProjectsView(snapshot: snapshot)
                     }
                 }
-                .padding(8)
-                .background(GeometryReader { content in
-                    Color.clear.preference(key: OverflowKey.self,
-                                           value: (content.size.height - viewport.size.height).rounded(.up))
-                })
+            }
+            .frame(maxWidth: .infinity)
+            .padding(8)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Wide detailed view (>= 1400 pt): visible columns side by side, each scrolling independently.
+    private func detailWideBody(snapshot: ProjectsSnapshot) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(Array(visibleTabs.enumerated()), id: \.element) { idx, col in
+                if idx > 0 {
+                    Rectangle().fill(Theme.highlight.opacity(0.45)).frame(width: 1).frame(maxHeight: .infinity)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    columnHeader(col, snapshot: snapshot)
+                    ScrollView {
+                        VStack(spacing: 6) {
+                            switch col {
+                            case .antigravity:
+                                AgyUsageCard(account: accounts[.antigravity], signIn: { accounts.signIn(.antigravity) })
+                                AgyView(store: store, warnings: snapshot.warnings(for: .antigravity))
+                            case .claude:
+                                ClaudeAccountCard(account: accounts[.claude], signIn: { accounts.signIn(.claude) })
+                                ClaudeView(store: store, warnings: snapshot.warnings(for: .claude))
+                            case .projects:
+                                ProjectsView(snapshot: snapshot)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(8)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func columnHeader(_ col: MonitorTab, snapshot: ProjectsSnapshot) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(dotColor(for: col, snapshot: snapshot)).frame(width: 6, height: 6)
+            Text(col.rawValue).font(.callout.weight(.semibold))
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 26)
+        .background(Theme.glass)
+    }
+
+    /// Wide Simple view (>= 1400 pt): independently scrolling columns for each visible agent plus Projects.
+    private func simpleWideBody(snapshot: ProjectsSnapshot, now: Date) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(Array(visibleTabs.enumerated()), id: \.element) { idx, col in
+                if idx > 0 {
+                    Rectangle().fill(Theme.highlight.opacity(0.45)).frame(width: 1).frame(maxHeight: .infinity)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    columnHeader(col, snapshot: snapshot)
+                    ScrollView {
+                        VStack(spacing: 6) {
+                            switch col {
+                            case .antigravity:
+                                simpleAgentCard(for: .antigravity, snapshot: snapshot, now: now)
+                            case .claude:
+                                simpleAgentCard(for: .claude, snapshot: snapshot, now: now)
+                            case .projects:
+                                SimpleProjectsCard(snapshot: snapshot, compact: false)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(8)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Compact Simple view (< 1400 pt): stable vertical stack that auto-fits height via OverflowKey.
+    private func simpleCompactBody(snapshot: ProjectsSnapshot, now: Date) -> some View {
+        GeometryReader { viewport in
+            ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(visibleAgentTabs, id: \.self) { t in
+                        simpleAgentCard(for: t, snapshot: snapshot, now: now)
+                    }
+                    SimpleProjectsCard(snapshot: snapshot, compact: true)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(8)
+                .background(GeometryReader { content in
+                    let overflow: CGFloat = viewport.size.height > 0
+                        ? (content.size.height - viewport.size.height).rounded(.up)
+                        : 0
+                    Color.clear.preference(key: OverflowKey.self, value: overflow)
+                })
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onPreferenceChange(OverflowKey.self) { actions.fitHeight($0) }
+    }
+
+    private func simpleAgentCard(for t: MonitorTab, snapshot: ProjectsSnapshot, now: Date) -> SimpleAgentCard {
+        let provider: Provider = t == .claude ? .claude : .antigravity
+        let line = t == .claude
+            ? RecentActivity.line(claude: store.claude, now: now)
+            : RecentActivity.line(agy: store.agy, now: now)
+        return SimpleAgentCard(
+            title: t.rawValue,
+            provider: provider,
+            status: t == .claude ? store.claudeStatus : store.agyStatus,
+            account: accounts[provider],
+            signIn: { accounts.signIn(provider) },
+            activityLine: line,
+            warnings: snapshot.warnings(for: provider))
     }
 
     private var header: some View {
@@ -116,6 +295,7 @@ struct RootView: View {
             iconButton("xmark", "Hide panel", color: Theme.muted) { actions.close() }
         }
         .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity)
         .frame(height: 30)
         .background(DragArea())
     }
@@ -130,14 +310,13 @@ struct RootView: View {
         .accessibilityLabel(label)
     }
 
-    private var tabBar: some View {
+    private func tabBar(snapshot: ProjectsSnapshot) -> some View {
         HStack(spacing: 4) {
             ForEach(visibleTabs, id: \.self) { t in
-                let status = t == .antigravity ? store.agyStatus : store.claudeStatus
                 Button { tab = t } label: {
                     HStack(spacing: 6) {
-                        Circle().fill(Theme.color(status)).frame(width: 6, height: 6)
-                        Text(t.rawValue).font(.callout.weight(.medium))
+                        Circle().fill(dotColor(for: t, snapshot: snapshot)).frame(width: 6, height: 6)
+                        Text(t.rawValue).font(.callout.weight(.medium)).lineLimit(1)
                     }
                     .foregroundColor(shownTab == t ? Theme.text : Theme.muted)
                     .frame(maxWidth: .infinity).frame(height: 26)
@@ -153,6 +332,7 @@ struct RootView: View {
             }
         }
         .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -160,9 +340,17 @@ struct RootView: View {
 
 struct AgyView: View {
     @ObservedObject var store: Store
+    var warnings: [ProjectWarning] = []
 
     var body: some View {
         let a = store.agy, run = a.run
+        if !warnings.isEmpty {
+            Card {
+                ForEach(warnings) { w in
+                    WarningRow(message: w.message, color: w.severity == .danger ? Theme.danger : Theme.warning)
+                }
+            }
+        }
         Card {
             HStack {
                 Pill(status: store.agyStatus)
@@ -194,20 +382,23 @@ struct AgyView: View {
                     .lineLimit(1).truncationMode(.tail).help(note)
             }
         }
-        Card {
-            Row("Daemon state", store.commands.daemonState)
-            Row("Daemon log", a.daemonLine ?? notAvailable)
-            Row("Log updated", Fmt.time(a.logModified))
-        }
     }
 }
 
 struct ClaudeView: View {
     @ObservedObject var store: Store
+    var warnings: [ProjectWarning] = []
 
     var body: some View {
         let c = store.claude, run = c.runs.first, session = c.transcripts.first
         let useSession = c.useSession
+        if !warnings.isEmpty {
+            Card {
+                ForEach(warnings) { w in
+                    WarningRow(message: w.message, color: w.severity == .danger ? Theme.danger : Theme.warning)
+                }
+            }
+        }
         Card {
             HStack {
                 Pill(status: store.claudeStatus)
@@ -248,8 +439,10 @@ struct ClaudeView: View {
         if !c.transcripts.isEmpty {
             Card {
                 Text("Recent sessions (tail of transcript)").foregroundColor(Theme.muted)
-                ForEach(c.transcripts, id: \.id) { s in
-                    Row("\(Fmt.time(s.modified))  \(s.model ?? notAvailable)", Fmt.count(s.tokens?.total))
+                ForEach(Array(c.transcripts.prefix(5)), id: \.id) { s in
+                    let label = [Fmt.time(s.modified), s.projectName, s.model ?? notAvailable]
+                        .compactMap { $0 }.joined(separator: "  ")
+                    Row(label, Fmt.count(s.tokens?.total))
                 }
             }
         }
@@ -292,6 +485,244 @@ struct UsageBar: View {
     }
 }
 
+// MARK: Projects & Daemon Bar
+
+struct ProjectsView: View {
+    let snapshot: ProjectsSnapshot
+
+    var body: some View {
+        let active = snapshot.inProgress
+        let recent = snapshot.projects.filter { !$0.isInProgress }
+        let shownWarningIDs = Set(active.flatMap(\.warnings).map(\.id))
+        let unattachedWarnings = snapshot.warnings.filter { !shownWarningIDs.contains($0.id) }
+        if !unattachedWarnings.isEmpty {
+            Card {
+                Text("Warnings")
+                    .font(.callout.weight(.semibold))
+                    .foregroundColor(unattachedWarnings.contains(where: { $0.severity == .danger })
+                                     ? Theme.danger : Theme.warning)
+                ForEach(unattachedWarnings) { w in
+                    WarningRow(message: w.message, color: w.severity == .danger ? Theme.danger : Theme.warning)
+                }
+            }
+        }
+        if active.isEmpty {
+            Card {
+                HStack {
+                    Text("In progress").font(.callout.weight(.medium))
+                    Spacer()
+                    Text("None").foregroundColor(Theme.muted)
+                }
+                Text("Active projects and current tasks appear here.")
+                    .font(.caption).foregroundColor(Theme.muted)
+            }
+        } else {
+            ForEach(active) { project in
+                ProjectCard(project: project)
+            }
+        }
+        if !recent.isEmpty {
+            Card {
+                Text("Recent projects").foregroundColor(Theme.muted)
+                ForEach(recent) { project in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(project.name).fontWeight(.medium).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(agentList(for: project))
+                                .font(.caption).foregroundColor(Theme.muted).fixedSize()
+                        }
+                        if let task = project.tasks.first {
+                            Text(task.taskLine)
+                                .font(.caption).foregroundColor(Theme.muted)
+                                .lineLimit(1).truncationMode(.tail).help(task.taskLine)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+        }
+    }
+
+    private func agentList(for project: ProjectSummary) -> String {
+        var seen: [String] = []
+        for t in project.tasks where !seen.contains(t.agent.title) { seen.append(t.agent.title) }
+        return seen.joined(separator: ", ")
+    }
+}
+
+private struct ProjectCard: View {
+    let project: ProjectSummary
+
+    private var statusColor: Color {
+        if project.warnings.contains(where: { $0.severity == .danger }) { return Theme.danger }
+        if !project.warnings.isEmpty || project.tasks.contains(where: \.isStuck) { return Theme.warning }
+        return project.isInProgress ? Theme.success : Theme.muted
+    }
+
+    var body: some View {
+        let sameAgentCounts = Dictionary(grouping: project.tasks, by: \.agent).mapValues(\.count)
+        Card {
+            HStack(spacing: 6) {
+                Circle().fill(statusColor).frame(width: 7, height: 7)
+                Text(project.name).font(.callout.weight(.semibold)).lineLimit(1).help(project.name)
+                Spacer(minLength: 4)
+                Text(project.warnings.isEmpty ? "In progress" : "Attention")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(statusColor)
+            }
+            ForEach(project.warnings) { w in
+                WarningRow(message: w.message, color: w.severity == .danger ? Theme.danger : Theme.warning)
+            }
+            ForEach(project.tasks) { task in
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        let showSession = (sameAgentCounts[task.agent] ?? 0) > 1
+                        let label = showSession
+                            ? (task.sessionID.map { "\(task.agent.title) (\($0))" } ?? task.agent.title)
+                            : task.agent.title
+                        Text(label).fontWeight(.medium).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(task.isStuck ? "Stuck" : (task.isRunning ? "Running" : "Idle"))
+                            .font(.caption)
+                            .foregroundColor(task.isStuck ? Theme.warning
+                                             : (task.isRunning ? Theme.success : Theme.muted))
+                    }
+                    Text(task.taskLine)
+                        .font(.caption)
+                        .foregroundColor(task.isStuck ? Theme.warning : Theme.muted)
+                        .lineLimit(2).truncationMode(.tail).help(task.taskLine)
+                }
+                .padding(.top, 2)
+            }
+        }
+    }
+}
+
+struct SimpleProjectsCard: View {
+    let snapshot: ProjectsSnapshot
+    let compact: Bool
+
+    var body: some View {
+        let active = snapshot.inProgress
+        let shownWarnings = compact ? Array(snapshot.warnings.prefix(3)) : snapshot.warnings
+        Card {
+            HStack(spacing: 6) {
+                Text("Projects").font(.callout.weight(.medium)).lineLimit(1)
+                Spacer(minLength: 4)
+                let hasDanger = snapshot.warnings.contains(where: { $0.severity == .danger })
+                let badgeColor: Color = hasDanger ? Theme.danger
+                    : (!snapshot.warnings.isEmpty ? Theme.warning
+                       : (active.isEmpty ? Theme.muted : Theme.success))
+                Text(active.isEmpty ? "Idle" : "\(active.count) active")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(badgeColor)
+                    .fixedSize()
+            }
+            ForEach(shownWarnings) { w in
+                WarningRow(message: w.message, color: w.severity == .danger ? Theme.danger : Theme.warning)
+            }
+            if active.isEmpty {
+                Text("No active projects").font(.caption).foregroundColor(Theme.muted)
+                if let recent = snapshot.projects.first {
+                    let summary = "Last: \(recent.name) — \(recent.tasks.first?.taskLine ?? "Idle")"
+                    Text(summary).font(.caption).foregroundColor(Theme.muted)
+                        .lineLimit(1).truncationMode(.tail).help(summary)
+                }
+            } else {
+                ForEach(compact ? Array(active.prefix(4)) : active) { p in
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 5) {
+                            let dotColor: Color = p.warnings.contains(where: { $0.severity == .danger })
+                                ? Theme.danger
+                                : ((!p.warnings.isEmpty || p.tasks.contains(where: \.isStuck))
+                                   ? Theme.warning : Theme.success)
+                            Circle().fill(dotColor).frame(width: 6, height: 6)
+                            Text(p.name).fontWeight(.medium).lineLimit(1).help(p.name)
+                            Spacer(minLength: 4)
+                            Text(agentsLabel(p)).font(.caption).foregroundColor(Theme.muted).fixedSize()
+                        }
+                        if let line = p.tasks.first?.taskLine {
+                            Text(line).font(.caption).foregroundColor(Theme.muted)
+                                .lineLimit(1).truncationMode(.tail).help(line)
+                        }
+                    }
+                    .padding(.top, 1)
+                }
+            }
+        }
+    }
+
+    private func agentsLabel(_ p: ProjectSummary) -> String {
+        var names: [String] = []
+        for t in p.tasks where !names.contains(t.agent.title) { names.append(t.agent.title) }
+        return names.joined(separator: " + ")
+    }
+}
+
+struct DaemonStatusBar: View {
+    @ObservedObject var store: Store
+    let showLogUpdated: Bool
+
+    private var stateColor: Color {
+        let s = store.commands.daemonState.lowercased()
+        if s.contains("active") || (s.contains("running") && !s.contains("not running")) {
+            return Theme.success
+        }
+        if s.contains("checking") || s == notAvailable.lowercased() {
+            return Theme.muted
+        }
+        return Theme.warning
+    }
+
+    var body: some View {
+        let maskedLog = store.agy.daemonLine.map { Parse.maskEmails($0) }
+        let updatedText = store.agy.logModified.map { Fmt.time($0) }
+        let tooltip = [
+            "Daemon: \(store.commands.daemonState)",
+            maskedLog,
+            updatedText.map { "Log updated \($0)" }
+        ].compactMap { $0 }.joined(separator: " · ")
+
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle()
+                .fill(Theme.highlight.opacity(0.45))
+                .frame(maxWidth: .infinity)
+                .frame(height: 1)
+            HStack(spacing: 6) {
+                Circle().fill(stateColor).frame(width: 6, height: 6).accessibilityHidden(true)
+                Text("Daemon: \(store.commands.daemonState)")
+                    .foregroundColor(Theme.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(2)
+                if let line = maskedLog, !line.isEmpty {
+                    Text("· \(line)")
+                        .foregroundColor(Theme.muted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .layoutPriority(0)
+                }
+                Spacer(minLength: 4)
+                if showLogUpdated, let updatedText {
+                    Text("Log \(updatedText)")
+                        .foregroundColor(Theme.muted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .layoutPriority(1)
+                }
+            }
+            .font(.caption)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 24)
+            .help(tooltip)
+            .accessibilityElement(children: .combine)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 // MARK: Simple view
 
 struct SimpleAgentCard: View {
@@ -300,14 +731,15 @@ struct SimpleAgentCard: View {
     let status: RunStatus
     let account: Account
     let signIn: () -> Void
-    let activity: (Date) -> String?
+    let activityLine: String?
+    var warnings: [ProjectWarning] = []
 
     var body: some View {
         Card {
             HStack(spacing: 6) {
                 Text(title).font(.callout.weight(.medium)).lineLimit(1)
                 if let warning = account.warning {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundColor(Theme.warning)
                         .help(warning).accessibilityLabel("Warning: \(warning)")
                 }
                 Spacer(minLength: 4)
@@ -335,23 +767,24 @@ struct SimpleAgentCard: View {
                 Text(provider == .claude ? "Waiting for browser sign-in…" : "Waiting for sign-in in Terminal…")
                     .foregroundColor(Theme.muted).font(.caption)
             }
-            // The store publishes only on file changes, so the age ticks by itself.
-            TimelineView(.periodic(from: .now, by: 5)) { _ in
-                let line = activity(Date()) ?? RecentActivity.none
-                Text(line).foregroundColor(Theme.muted).font(.caption)
-                    .lineLimit(1).truncationMode(.tail).help(line)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(Array(warnings.prefix(2))) { w in
+                WarningRow(message: w.message, color: w.severity == .danger ? Theme.danger : Theme.warning)
             }
+            let line = activityLine ?? RecentActivity.none
+            Text(line).foregroundColor(Theme.muted).font(.caption)
+                .lineLimit(1).truncationMode(.tail).help(line)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
 
 struct WarningRow: View {
     let message: String
+    var color: Color = Theme.warning
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
-            Text(message).foregroundColor(Theme.warning).lineLimit(2).help(message)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundColor(color)
+            Text(message).foregroundColor(color).lineLimit(2).help(message)
         }
         .accessibilityElement(children: .combine)
     }

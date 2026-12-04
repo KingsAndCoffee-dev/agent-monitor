@@ -79,6 +79,7 @@ enum SelfTest {
         loginItemTest(check)
         simpleViewTest(check)
         recentActivityTests(check)
+        projectTests(check)
         return ok
     }
 
@@ -248,5 +249,240 @@ enum SelfTest {
             + "  <key>ProgramArguments</key><array><string>/x/AgentMonitor</string></array>\n"
             + "  <key>RunAtLoad</key><true/>\n</dict>\n</plist>\n"
         check("login item matches install.sh", LaunchAgent.plist(executable: "/x/AgentMonitor") == expected)
+    }
+
+    private static func projectTests(_ check: (String, Bool) -> Void) {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func before(_ seconds: Double) -> Date { now.addingTimeInterval(-seconds) }
+
+        // Window layout tokens and width-threshold state stay intact.
+        check("layout tokens preserved",
+              Theme.simpleMin == NSSize(width: 250, height: 80)
+              && Theme.panelMin == NSSize(width: 320, height: 260)
+              && Theme.wideSplitWidth == 1400
+              && Theme.daemonLogUpdatedMinWidth == 380)
+
+        let layout = PanelLayoutState(initialWidth: 280)
+        var layoutOK = !layout.isWide && !layout.showLogUpdated
+        layout.update(width: 379)
+        layoutOK = layoutOK && !layout.isWide && !layout.showLogUpdated
+        layout.update(width: 380)
+        layoutOK = layoutOK && !layout.isWide && layout.showLogUpdated
+        layout.update(width: 1399)
+        layoutOK = layoutOK && !layout.isWide && layout.showLogUpdated
+        layout.update(width: 1400)
+        layoutOK = layoutOK && layout.isWide && layout.showLogUpdated
+        layout.update(width: 0) // transient zero width does not reset layout flags
+        layoutOK = layoutOK && layout.isWide && layout.showLogUpdated
+        layout.update(width: 320)
+        layoutOK = layoutOK && !layout.isWide && !layout.showLogUpdated
+        check("panel layout width thresholds", layoutOK)
+
+        // Project path & Claude folder normalization match the same repo.
+        let pPath = Parse.projectFromPath("/Users/alice/Documents/agent-monitor/")
+        let pURI = Parse.projectFromPath("file:///Users/alice/Documents/agent-monitor")
+        let pFolder = Parse.projectFromClaudeFolder("-Users-alice-Documents-agent-monitor", home: "/Users/alice")
+        let pHome = Parse.projectFromClaudeFolder("-Users-alice", home: "/Users/alice")
+        check("project identity path and folder match",
+              pPath?.name == "agent-monitor" && pURI?.key == pPath?.key
+              && pFolder?.name == "agent-monitor" && pFolder?.key == pPath?.key
+              && pHome?.name == "Home")
+
+        // Command classification & secret safety.
+        let npmCmd = Parse.classifyCommand("API_KEY=supersecret npm install express")
+        let pipCmd = Parse.classifyCommand("python3 -m pip install -r requirements.txt")
+        let uvCmd = Parse.classifyCommand("cd /repo && uv sync")
+        let curlCmd = Parse.classifyCommand("curl -H 'Authorization: Bearer secret123' https://private.example/x")
+        check("dependency install classification",
+              npmCmd.installTool == "npm" && !npmCmd.label.contains("supersecret")
+              && pipCmd.installTool == "pip" && uvCmd.installTool == "uv")
+        check("command label strips secrets",
+              curlCmd.installTool == nil && !curlCmd.label.contains("secret123") && !curlCmd.label.contains("example"))
+
+        // Transcript parsing: cwd, tool_use, pendingToolUse, progress lines, and loop detection.
+        let toolLine = { (ts: String, cmd: String) in
+            #"{"timestamp":""# + ts + #"","type":"assistant","cwd":"/Users/alice/Documents/agent-monitor","message":{"model":"claude-sonnet","content":[{"type":"tool_use","name":"Bash","input":{"command":""# + cmd + #""}}]}}"#
+        }
+        let progressLine = #"{"timestamp":"2026-01-02T03:10:00.000Z","type":"progress"}"#
+        let tLoopText = [
+            toolLine("2026-01-02T03:00:00.000Z", "npm test"),
+            toolLine("2026-01-02T03:01:00.000Z", "npm test"),
+            toolLine("2026-01-02T03:02:00.000Z", "npm test"),
+            toolLine("2026-01-02T03:03:00.000Z", "npm test"),
+            progressLine
+        ].joined(separator: "\n")
+        let tLoop = Parse.transcript(tLoopText, truncated: false)
+        check("transcript cwd and pending tool",
+              tLoop.projectName == "agent-monitor" && tLoop.pendingToolUse
+              && tLoop.lastProgress != nil && tLoop.lastActivity != tLoop.lastProgress)
+        check("transcript loop detected at 4 repeats", tLoop.repeatingAction == "Running npm test")
+        let tNoLoop = Parse.transcript([
+            toolLine("2026-01-02T03:00:00.000Z", "npm test"),
+            toolLine("2026-01-02T03:01:00.000Z", "npm test"),
+            toolLine("2026-01-02T03:02:00.000Z", "npm test")
+        ].joined(separator: "\n"), truncated: false)
+        check("transcript 3 repeats not a loop", tNoLoop.repeatingAction == nil)
+        let tInstall = Parse.transcript(toolLine("2026-01-02T03:00:00.000Z", "npm ci"), truncated: false)
+        check("transcript install tool detected", tInstall.installTool == "npm")
+
+        // AgyLog parsing: workspace, install, heartbeat, and retry loop.
+        let agyLogSample = [
+            "I1203 13:00:00.000000 500 server.go:1] workspace=/Users/alice/Documents/agent-monitor",
+            "I1203 13:01:00.000000 500 server.go:2] running command: npm install",
+            "I1203 13:02:00.000000 500 server.go:3] retrying tool call attempt 1",
+            "I1203 13:02:10.000000 500 server.go:3] retrying tool call attempt 2",
+            "I1203 13:02:20.000000 500 server.go:3] retrying tool call attempt 3",
+            "I1203 13:02:30.000000 500 server.go:3] retrying tool call attempt 4",
+            "I1203 13:08:00.000000 500 server.go:9] heartbeat ok"
+        ].joined(separator: "\n")
+        let parsedAgyLog = Parse.agyLog(agyLogSample, truncated: false, now: now)
+        check("agyLog workspace, install, heartbeat, loop",
+              parsedAgyLog.projectName == "agent-monitor"
+              && parsedAgyLog.installTool == "npm"
+              && parsedAgyLog.repeatingAction == "Retrying step"
+              && parsedAgyLog.lastProgress != parsedAgyLog.lastActivity)
+
+        // Stuck detection: under threshold vs warning (5m+) vs danger (15m+).
+        let repoKey = pPath?.key
+        let freshClaude = ClaudeFiles(transcripts: [
+            Transcript(id: "c1", modified: before(10), lastActivity: before(240), lastProgress: before(240),
+                       projectKey: repoKey, projectName: "agent-monitor")
+        ], running: true)
+        check("no stuck warning under 5m",
+              ProjectMonitor.analyze(agy: AgyFiles(), claude: freshClaude, now: now).warnings.isEmpty)
+
+        let stuckClaude6m = ClaudeFiles(transcripts: [
+            Transcript(id: "c1", modified: before(10), lastActivity: before(10), lastProgress: before(360),
+                       projectKey: repoKey, projectName: "agent-monitor")
+        ], running: true)
+        let snap6m = ProjectMonitor.analyze(agy: AgyFiles(), claude: stuckClaude6m, now: now)
+        check("stuck warning at 6m",
+              snap6m.warnings.count == 1 && snap6m.warnings[0].kind == .stuckNoProgress
+              && snap6m.warnings[0].severity == .warning)
+
+        let stuckClaude16m = ClaudeFiles(transcripts: [
+            Transcript(id: "c1", modified: before(10), lastActivity: before(10), lastProgress: before(960),
+                       projectKey: repoKey, projectName: "agent-monitor")
+        ], running: true)
+        let snap16m = ProjectMonitor.analyze(agy: AgyFiles(), claude: stuckClaude16m, now: now)
+        check("stuck escalates to danger at 16m",
+              snap16m.warnings.first?.severity == .danger)
+
+        // Pending tool stuck between 5m and 30m, expires after 30m.
+        let pendingStuck = ClaudeFiles(transcripts: [
+            Transcript(id: "c2", modified: before(420), lastActivity: before(420), lastProgress: before(420),
+                       projectKey: repoKey, projectName: "agent-monitor", pendingToolUse: true)
+        ], running: false)
+        let pendingExpired = ClaudeFiles(transcripts: [
+            Transcript(id: "c2", modified: before(2100), lastActivity: before(2100), lastProgress: before(2100),
+                       projectKey: repoKey, projectName: "agent-monitor", pendingToolUse: true)
+        ], running: false)
+        check("pending tool stuck window 5m..30m",
+              ProjectMonitor.analyze(agy: AgyFiles(), claude: pendingStuck, now: now)
+                .warnings.contains(where: { $0.kind == .stuckNoProgress })
+              && ProjectMonitor.analyze(agy: AgyFiles(), claude: pendingExpired, now: now).warnings.isEmpty)
+
+        // Antigravity unended log stuck between 5m..30m, cleared by a newer saved run.
+        let agyUnended = AgyFiles(
+            log: AgyLog(runStart: before(600), lastActivity: before(420), lastProgress: before(420), ended: false),
+            logModified: before(420), running: false)
+        let agyClearedByRun = AgyFiles(
+            run: AgyRun(status: "OK", isError: false, modified: before(60)),
+            log: AgyLog(runStart: before(600), lastActivity: before(420), lastProgress: before(420), ended: false),
+            logModified: before(420), running: false)
+        check("agy unended log stuck until newer run finishes",
+              ProjectMonitor.analyze(agy: agyUnended, claude: ClaudeFiles(), now: now)
+                .warnings.contains(where: { $0.kind == .stuckNoProgress && $0.agents == [.antigravity] })
+              && ProjectMonitor.analyze(agy: agyClearedByRun, claude: ClaudeFiles(), now: now).warnings.isEmpty)
+
+        // Looping warning only when active.
+        let loopingActive = ClaudeFiles(transcripts: [
+            Transcript(id: "c3", modified: before(10), lastActivity: before(10), lastProgress: before(10),
+                       projectKey: repoKey, projectName: "agent-monitor", repeatingAction: "Running npm test")
+        ], running: true)
+        let loopingIdle = ClaudeFiles(transcripts: [
+            Transcript(id: "c3", modified: before(600), lastActivity: before(600), lastProgress: before(600),
+                       projectKey: repoKey, projectName: "agent-monitor", repeatingAction: "Running npm test")
+        ], running: false)
+        check("loop warning active only",
+              ProjectMonitor.analyze(agy: AgyFiles(), claude: loopingActive, now: now)
+                .warnings.contains(where: { $0.kind == .stuckLooping })
+              && ProjectMonitor.analyze(agy: AgyFiles(), claude: loopingIdle, now: now).warnings.isEmpty)
+
+        // Same-repo concurrent work: Antigravity + Claude grouped into one project.
+        let agyActiveRepo = AgyFiles(
+            log: AgyLog(runStart: before(30), lastActivity: before(5), lastProgress: before(5),
+                        ended: false, model: "gemini-2.5-pro",
+                        projectKey: repoKey, projectName: "agent-monitor", currentAction: "Running tests"),
+            logModified: before(5), running: true)
+        let claudeActiveRepo = ClaudeFiles(transcripts: [
+            Transcript(id: "c4", modified: before(5), lastActivity: before(5), lastProgress: before(5),
+                       projectKey: repoKey, projectName: "agent-monitor", currentAction: "Editing files")
+        ], running: true)
+        let sameRepoSnap = ProjectMonitor.analyze(agy: agyActiveRepo, claude: claudeActiveRepo, now: now)
+        check("same-repo Claude + Antigravity grouped and warned",
+              sameRepoSnap.inProgress.count == 1
+              && sameRepoSnap.inProgress[0].tasks.count == 2
+              && sameRepoSnap.warnings.contains(where: { $0.kind == .duplicateRepo
+                  && $0.agents.contains(.antigravity) && $0.agents.contains(.claude) }))
+
+        // Two Claude sessions running in the same repo.
+        let twoClaudeSameRepo = ClaudeFiles(transcripts: [
+            Transcript(id: "c5", modified: before(10), lastActivity: before(10), lastProgress: before(10),
+                       projectKey: repoKey, projectName: "agent-monitor"),
+            Transcript(id: "c6", modified: before(20), lastActivity: before(20), lastProgress: before(20),
+                       projectKey: repoKey, projectName: "agent-monitor")
+        ], running: true)
+        let twoClaudeSnap = ProjectMonitor.analyze(agy: AgyFiles(), claude: twoClaudeSameRepo, now: now)
+        check("two Claude sessions in same repo warned",
+              twoClaudeSnap.warnings.contains(where: { $0.kind == .duplicateRepo && $0.message.contains("2 Claude") }))
+
+        // Duplicate dependency install in the same repo (danger severity).
+        let agyInstall = AgyFiles(
+            log: AgyLog(runStart: before(30), lastActivity: before(5), lastProgress: before(5),
+                        ended: false, projectKey: repoKey, projectName: "agent-monitor",
+                        currentAction: "Installing npm packages", installTool: "npm", installAt: before(5)),
+            logModified: before(5), running: true)
+        let claudeInstall = ClaudeFiles(transcripts: [
+            Transcript(id: "c7", modified: before(5), lastActivity: before(5), lastProgress: before(5),
+                       projectKey: repoKey, projectName: "agent-monitor",
+                       currentAction: "Installing npm packages", installTool: "npm", installAt: before(5))
+        ], running: true)
+        let dupInstallSnap = ProjectMonitor.analyze(agy: agyInstall, claude: claudeInstall, now: now)
+        check("duplicate npm install warned as danger",
+              dupInstallSnap.warnings.contains(where: { $0.kind == .duplicateInstall
+                  && $0.severity == .danger && $0.message.contains("Duplicate npm install") })
+              && !dupInstallSnap.warnings.contains(where: { $0.kind == .duplicateRepo }))
+
+        // Recent finished install within 5m + active install triggers duplicate install; different repos do not.
+        let otherKey = Parse.projectFromPath("/Users/alice/Documents/other-app")?.key
+        let claudeRecentInstall = ClaudeFiles(transcripts: [
+            Transcript(id: "c8", modified: before(120), lastActivity: before(120), lastProgress: before(120),
+                       projectKey: repoKey, projectName: "agent-monitor",
+                       installTool: "npm", installAt: before(120))
+        ], running: false)
+        let claudeOtherRepoInstall = ClaudeFiles(transcripts: [
+            Transcript(id: "c9", modified: before(5), lastActivity: before(5), lastProgress: before(5),
+                       projectKey: otherKey, projectName: "other-app",
+                       installTool: "npm", installAt: before(5))
+        ], running: true)
+        check("recent install within 5m triggers duplicate; other repo does not",
+              ProjectMonitor.analyze(agy: agyInstall, claude: claudeRecentInstall, now: now)
+                .warnings.contains(where: { $0.kind == .duplicateInstall })
+              && ProjectMonitor.analyze(agy: agyInstall, claude: claudeOtherRepoInstall, now: now).warnings.isEmpty)
+
+        // Unknown-project Antigravity still appears in Projects without false same-repo warning,
+        // and hiding an agent removes its projects and warnings.
+        let agyUnknown = AgyFiles(
+            log: AgyLog(runStart: before(20), lastActivity: before(5), lastProgress: before(5), ended: false),
+            logModified: before(5), running: true)
+        let unknownSnap = ProjectMonitor.analyze(agy: agyUnknown, claude: claudeActiveRepo, now: now)
+        let hiddenAgySnap = ProjectMonitor.analyze(agy: agyActiveRepo, claude: claudeActiveRepo, now: now,
+                                                   showAntigravity: false, showClaude: true)
+        check("unknown project shown cleanly and hidden agent excluded",
+              unknownSnap.inProgress.count == 2 && unknownSnap.warnings.isEmpty
+              && hiddenAgySnap.inProgress.count == 1
+              && hiddenAgySnap.inProgress[0].tasks.count == 1
+              && hiddenAgySnap.warnings.isEmpty)
     }
 }

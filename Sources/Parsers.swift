@@ -27,13 +27,23 @@ struct AgyRun: Equatable {
     var note: String?
     var isError: Bool
     var modified: Date
+    var projectKey: String? = nil
+    var projectName: String? = nil
     var started: Date? { duration.map { modified.addingTimeInterval(-$0) } }
 }
 
 struct AgyLog: Equatable {
     var runStart: Date?
+    var lastActivity: Date?
+    var lastProgress: Date?
     var ended = false
     var model: String?
+    var projectKey: String?
+    var projectName: String?
+    var currentAction: String?
+    var repeatingAction: String?
+    var installTool: String?
+    var installAt: Date?
 }
 
 struct ClaudeRun: Equatable {
@@ -47,6 +57,8 @@ struct ClaudeRun: Equatable {
     var models: [String]
     var denials: Int
     var modified: Date
+    var projectKey: String? = nil
+    var projectName: String? = nil
     var started: Date? { duration.map { modified.addingTimeInterval(-$0) } }
 }
 
@@ -55,8 +67,16 @@ struct Transcript: Equatable {
     var modified = Date.distantPast
     var started: Date?      // nil when only the tail of the file was read
     var lastActivity: Date?
+    var lastProgress: Date?
     var model: String?
     var tokens: Tokens?
+    var projectKey: String?
+    var projectName: String?
+    var pendingToolUse = false
+    var currentAction: String?
+    var repeatingAction: String?
+    var installTool: String?
+    var installAt: Date?
 }
 
 /// Only these three fields are ever decoded from `claude auth status`.
@@ -85,6 +105,232 @@ enum Parse {
     private static let glogRE = try! NSRegularExpression(
         pattern: "^[IWEF](\\d{2})(\\d{2}) (\\d{2}):(\\d{2}):(\\d{2})\\.\\d+\\s+(\\d+)\\s")
     private static let modelRE = try! NSRegularExpression(pattern: "gemini-[\\w.-]+", options: [.caseInsensitive])
+    private static let workspacePathRE = try! NSRegularExpression(
+        pattern: #"(?:workspace_uri|workspace|cwd|working_directory|project_root)\s*[=:]\s*"?(file://[^\s",}]+|/[^\s",}]+)"?"#,
+        options: [.caseInsensitive])
+    private static let digitsRE = try! NSRegularExpression(pattern: #"\b(?:0x[0-9a-f]+|\d+)\b"#, options: [.caseInsensitive])
+    private static let commonParentPrefixes = [
+        "Documents-", "Projects-", "Code-", "Developer-", "Desktop-",
+        "Repos-", "Workspace-", "Work-", "src-", "dev-", "git-",
+        "private-tmp-", "tmp-"
+    ]
+
+    /// Normalizes a filesystem path or file:// URI into a grouping key and short display name.
+    static func projectFromPath(_ raw: String) -> (key: String, name: String)? {
+        var clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.hasPrefix("file://") {
+            clean = String(clean.dropFirst("file://".count))
+            clean = clean.removingPercentEncoding ?? clean
+        }
+        while clean.count > 1 && clean.hasSuffix("/") { clean.removeLast() }
+        guard !clean.isEmpty, clean != "/" else { return nil }
+        let last = (clean as NSString).lastPathComponent
+        guard !last.isEmpty, last != "/" else { return nil }
+        let key = clean.lowercased()
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ".", with: "-")
+        return (key, oneLine(last, max: 40))
+    }
+
+    /// Derives a grouping key and short display name from a ~/.claude/projects folder name
+    /// without storing or exposing the user's home directory path.
+    static func projectFromClaudeFolder(_ folder: String, home: String = NSHomeDirectory()) -> (key: String, name: String)? {
+        let trimmed = folder.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != ".", trimmed != ".." else { return nil }
+        let key = trimmed.lowercased().replacingOccurrences(of: ".", with: "-")
+
+        var rest = trimmed
+        let encodedHome = home
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ".", with: "-")
+        var matchedHome = false
+        if !encodedHome.isEmpty && rest.hasPrefix(encodedHome) {
+            rest = String(rest.dropFirst(encodedHome.count))
+            matchedHome = true
+        } else if rest.hasPrefix("-Users-") {
+            let afterUsers = rest.dropFirst("-Users-".count)
+            if let nextDash = afterUsers.firstIndex(of: "-") {
+                rest = String(afterUsers[nextDash...])
+                matchedHome = true
+            } else {
+                rest = ""
+                matchedHome = true
+            }
+        }
+        while rest.hasPrefix("-") { rest.removeFirst() }
+        for prefix in commonParentPrefixes {
+            if rest.count > prefix.count && rest.lowercased().hasPrefix(prefix.lowercased()) {
+                rest = String(rest.dropFirst(prefix.count))
+                break
+            }
+        }
+        if rest.isEmpty {
+            rest = matchedHome ? "Home" : trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        }
+        guard !rest.isEmpty else { return nil }
+        return (key, oneLine(rest, max: 40))
+    }
+
+    /// FNV-1a 64-bit hash used only in memory to detect repeated actions without keeping raw text.
+    static func fnv1a64(_ s: String) -> UInt64 {
+        var h: UInt64 = 14_695_981_039_346_656_037
+        for b in s.utf8 {
+            h ^= UInt64(b)
+            h = h &* 1_099_511_628_211
+        }
+        return h
+    }
+
+    /// Classifies a shell command into a safe short label, optional dependency-install tool name,
+    /// and a normalized hash for loop detection. Never returns raw arguments or secrets.
+    static func classifyCommand(_ raw: String) -> (label: String, installTool: String?, signature: UInt64) {
+        let collapsed = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let sig = fnv1a64(collapsed.lowercased())
+        let segments = collapsed.components(separatedBy: CharacterSet(charactersIn: ";&|"))
+        var bestLabel: String?
+        var bestInstall: String?
+
+        for seg in segments {
+            let rawTokens = seg.split(whereSeparator: \.isWhitespace).map(String.init)
+            let tokens = stripCommandWrappers(rawTokens)
+            guard let first = tokens.first else { continue }
+            let exe = ((first as NSString).lastPathComponent).lowercased()
+            let args = Array(tokens.dropFirst()).map { $0.lowercased() }
+            let firstArg = args.first { !$0.hasPrefix("-") }
+            let nonFlagArgs = args.filter { !$0.hasPrefix("-") }
+
+            if let install = matchDependencyInstall(exe: exe, args: args, nonFlagArgs: nonFlagArgs) {
+                bestInstall = install.tool
+                bestLabel = install.label
+                break
+            }
+            if bestLabel == nil {
+                bestLabel = safeCommandLabel(exe: exe, firstArg: firstArg)
+            }
+        }
+        return (bestLabel ?? "Running command", bestInstall, sig)
+    }
+
+    private static func stripCommandWrappers(_ tokens: [String]) -> [String] {
+        var i = 0
+        while i < tokens.count {
+            let t = tokens[i]
+            let lower = t.lowercased()
+            if lower == "sudo" || lower == "env" || lower == "time" || lower == "command" || lower == "nohup" {
+                i += 1
+                continue
+            }
+            // Skip inline KEY=VALUE assignments so env vars are never treated as commands.
+            if t.contains("="), !t.hasPrefix("-"), !t.hasPrefix("/") {
+                i += 1
+                continue
+            }
+            break
+        }
+        return Array(tokens[i...])
+    }
+
+    private static func matchDependencyInstall(
+        exe: String, args: [String], nonFlagArgs: [String]
+    ) -> (tool: String, label: String)? {
+        let sub = nonFlagArgs.first
+        let sub2 = nonFlagArgs.count > 1 ? nonFlagArgs[1] : nil
+        switch exe {
+        case "npm":
+            if let sub, ["install", "i", "ci", "add", "update"].contains(sub) {
+                return ("npm", "Installing npm packages")
+            }
+        case "pnpm":
+            if let sub, ["install", "i", "add", "update"].contains(sub) {
+                return ("pnpm", "Installing pnpm packages")
+            }
+        case "yarn":
+            if sub == nil || ["install", "add", "upgrade"].contains(sub ?? "") {
+                return ("yarn", "Installing yarn packages")
+            }
+        case "bun":
+            if let sub, ["install", "i", "add"].contains(sub) {
+                return ("bun", "Installing bun packages")
+            }
+        case "pip", "pip3":
+            if sub == "install" { return ("pip", "Installing pip packages") }
+        case "python", "python3":
+            if let mIdx = args.firstIndex(of: "-m"), mIdx + 2 < args.count,
+               args[mIdx + 1] == "pip", args[mIdx + 2] == "install" {
+                return ("pip", "Installing pip packages")
+            }
+        case "uv":
+            if sub == "sync" || sub == "add" || (sub == "pip" && sub2 == "install") {
+                return ("uv", "Installing uv packages")
+            }
+        case "poetry":
+            if let sub, ["install", "add", "update"].contains(sub) {
+                return ("poetry", "Installing poetry packages")
+            }
+        case "bundle":
+            if let sub, ["install", "update"].contains(sub) {
+                return ("bundle", "Installing Ruby gems")
+            }
+        case "cargo":
+            if let sub, ["fetch", "install", "update"].contains(sub) {
+                return ("cargo", "Installing Cargo crates")
+            }
+        case "brew":
+            if let sub, ["install", "upgrade", "bundle"].contains(sub) {
+                return ("brew", "Installing Homebrew packages")
+            }
+        case "pod":
+            if let sub, ["install", "update"].contains(sub) {
+                return ("pod", "Installing CocoaPods")
+            }
+        case "go":
+            if (sub == "mod" && (sub2 == "download" || sub2 == "tidy")) || sub == "get" || sub == "install" {
+                return ("go", "Installing Go modules")
+            }
+        case "composer":
+            if let sub, ["install", "require", "update"].contains(sub) {
+                return ("composer", "Installing Composer packages")
+            }
+        case "swift":
+            if sub == "package", let sub2, ["resolve", "update"].contains(sub2) {
+                return ("swift", "Resolving Swift packages")
+            }
+        default:
+            break
+        }
+        return nil
+    }
+
+    private static func safeCommandLabel(exe: String, firstArg: String?) -> String? {
+        guard !exe.isEmpty, exe != "cd", exe != "echo", exe != "true", exe != "export" else { return nil }
+        let safeToken: (String) -> Bool = { s in
+            !s.isEmpty && s.count <= 20 && s.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        }
+        switch exe {
+        case "pytest", "jest", "vitest", "rspec", "phpunit":
+            return "Running tests"
+        case "swiftc", "xcodebuild", "make", "cmake":
+            return "Building project"
+        case "git":
+            if let sub = firstArg, safeToken(sub) { return "Running git \(sub)" }
+            return "Running git"
+        case "npm", "pnpm", "yarn", "bun", "cargo", "swift", "go":
+            if let sub = firstArg, ["test", "build", "lint", "check", "run", "dev"].contains(sub) {
+                return "Running \(exe) \(sub)"
+            }
+            return "Running \(exe)"
+        default:
+            return safeToken(exe) ? "Running \(exe)" : "Running command"
+        }
+    }
+
+    /// Returns the label if the latest action repeats >= 4 times in the last 5 recorded actions.
+    static func detectRepeatingAction(in recent: [(hash: UInt64, label: String)]) -> String? {
+        guard recent.count >= 4, let last = recent.last else { return nil }
+        let window = recent.suffix(5)
+        let matches = window.filter { $0.hash == last.hash }.count
+        return matches >= 4 ? last.label : nil
+    }
 
     static func maskEmails(_ s: String) -> String {
         emailRE.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "[email hidden]")
@@ -131,6 +377,8 @@ enum Parse {
         let upper = (status ?? "").uppercased()
         let error = string(o["error"])
         let usage = o["usage"] as? [String: Any]
+        let rawProject = string(o["cwd"]) ?? string(o["workspace"]) ?? string(o["working_directory"]) ?? string(o["project"])
+        let project = rawProject.flatMap { projectFromPath($0) }
         return AgyRun(
             id: shortID(string(o["conversation_id"])),
             status: status.map { oneLine($0, max: 24) },
@@ -140,33 +388,119 @@ enum Parse {
             totalTokens: int(usage?["total_tokens"]),
             note: (error ?? string(o["response"])).map { oneLine($0) },
             isError: error != nil || upper.contains("ERROR") || upper.contains("FAIL"),
-            modified: modified)
+            modified: modified,
+            projectKey: project?.key,
+            projectName: project?.name)
     }
 
     /// The number after the timestamp is the process id, so a change marks a new run.
     static func agyLog(_ text: String, truncated: Bool, now: Date = Date()) -> AgyLog {
         var log = AgyLog()
         var pid: String?
+        var recentSteps: [(hash: UInt64, label: String)] = []
+
         for sub in lines(text, dropFirst: truncated) {
             let line = String(sub)
             let range = NSRange(line.startIndex..., in: line)
+            var lineDate: Date?
             if let m = glogRE.firstMatch(in: line, range: range) {
                 let g = (1...6).map { i in Range(m.range(at: i), in: line).map { String(line[$0]) } ?? "" }
+                lineDate = glogDate(g, now: now)
                 if g[5] != pid {
                     let knownStart = pid != nil || !truncated
-                    log = AgyLog(runStart: knownStart ? glogDate(g, now: now) : nil)
+                    log = AgyLog(runStart: knownStart ? lineDate : nil,
+                                 lastActivity: lineDate,
+                                 lastProgress: lineDate)
                     pid = g[5]
+                    recentSteps = []
+                } else if let d = lineDate {
+                    log.lastActivity = d
                 }
             }
-            if line.contains("Language server shutting down") { log.ended = true }
-            // Skip "LLM Monitor ... (model: gemini-...)" lines; those are safety
-            // monitors, not the agent model. Prefer a bare gemini-* mention.
-            if !line.contains("LLM Monitor"), let m = modelRE.firstMatch(in: line, range: range),
+            if line.contains("Language server shutting down") {
+                log.ended = true
+                continue
+            }
+            if line.contains("LLM Monitor") { continue }
+
+            // Prefer a bare gemini-* mention.
+            if let m = modelRE.firstMatch(in: line, range: range),
                let r = Range(m.range, in: line) {
                 log.model = String(line[r]).trimmingCharacters(in: CharacterSet(charactersIn: ".-_"))
             }
+            if let m = workspacePathRE.firstMatch(in: line, range: range),
+               let r = Range(m.range(at: 1), in: line),
+               let proj = projectFromPath(String(line[r])) {
+                log.projectKey = proj.key
+                log.projectName = proj.name
+            }
+
+            if log.ended { continue }
+            let body = glogMessageBody(line)
+            let lowerBody = body.lowercased()
+            let isHeartbeat = lowerBody.contains("heartbeat") || lowerBody.contains("keepalive")
+                || lowerBody.contains("healthcheck") || lowerBody.contains("ping")
+
+            if !isHeartbeat {
+                if let d = lineDate { log.lastProgress = d }
+                if let step = classifyAgyLogStep(body: body, lowerBody: lowerBody) {
+                    log.currentAction = step.label
+                    if let tool = step.installTool {
+                        log.installTool = tool
+                        log.installAt = lineDate ?? log.lastActivity
+                    }
+                    recentSteps.append((step.signature, step.label))
+                    if recentSteps.count > 12 { recentSteps.removeFirst(recentSteps.count - 12) }
+                }
+            }
         }
+        log.repeatingAction = detectRepeatingAction(in: recentSteps)
         return log
+    }
+
+    private static func glogMessageBody(_ line: String) -> String {
+        if let idx = line.firstIndex(of: "]") {
+            return String(line[line.index(after: idx)...]).trimmingCharacters(in: .whitespaces)
+        }
+        return line.trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func classifyAgyLogStep(
+        body: String, lowerBody: String
+    ) -> (label: String, installTool: String?, signature: UInt64)? {
+        // Check for an embedded shell/package-manager command first.
+        let installKeywords = [
+            "npm install", "npm ci", "npm i ", "pnpm install", "pnpm add", "yarn install", "yarn add",
+            "bun install", "pip install", "pip3 install", "uv sync", "uv pip install", "poetry install",
+            "bundle install", "cargo fetch", "cargo install", "brew install", "pod install",
+            "go mod download", "composer install", "swift package resolve"
+        ]
+        for kw in installKeywords where lowerBody.contains(kw) {
+            if let range = lowerBody.range(of: kw) {
+                let offset = lowerBody.distance(from: lowerBody.startIndex, to: range.lowerBound)
+                let startIdx = body.index(body.startIndex, offsetBy: offset)
+                let tail = String(body[startIdx...])
+                let classified = classifyCommand(tail)
+                if classified.installTool != nil { return classified }
+            }
+        }
+        // Track repeating tool calls, commands, or retry/error loops without keeping raw log text.
+        let stepMarkers = ["running command", "run_command", "tool_call", "tool call", "executing",
+                           "retrying", "retry ", "failed:", "error:"]
+        guard stepMarkers.contains(where: { lowerBody.contains($0) }) else { return nil }
+        let normalized = digitsRE.stringByReplacingMatches(
+            in: lowerBody, range: NSRange(lowerBody.startIndex..., in: lowerBody), withTemplate: "#")
+        let label: String
+        if lowerBody.contains("retry") {
+            label = "Retrying step"
+        } else if lowerBody.contains("error:") || lowerBody.contains("failed:") {
+            label = "Repeating error"
+        } else if lowerBody.contains("command") || lowerBody.contains("executing") {
+            label = "Running command"
+        } else {
+            label = "Running tool"
+        }
+        return (label, nil, fnv1a64(normalized))
     }
 
     /// glog lines have no year: assume this year, or last year if that would be in the future.
@@ -214,6 +548,7 @@ enum Parse {
                             cacheWrite: int(u["cache_creation_input_tokens"]) ?? 0)
         }
         let models = (o["modelUsage"] as? [String: Any])?.keys.sorted().map { oneLine($0, max: 40) } ?? []
+        let project = string(o["cwd"]).flatMap { projectFromPath($0) }
         return ClaudeRun(
             id: shortID(string(o["session_id"])),
             cost: double(o["total_cost_usd"]),
@@ -224,10 +559,13 @@ enum Parse {
             tokens: tokens,
             models: models,
             denials: (o["permission_denials"] as? [Any])?.count ?? 0,
-            modified: modified)
+            modified: modified,
+            projectKey: project?.key,
+            projectName: project?.name)
     }
 
-    /// Metadata-only shape: message content has no field here, so it is never kept.
+    /// Metadata-only shape: prompt/reply text has no field here, so it is never kept.
+    /// Tool inputs are inspected only in memory to classify safe action labels and loop hashes.
     private struct TranscriptLine: Decodable {
         struct Usage: Decodable, Equatable {
             var input_tokens: Int?
@@ -235,9 +573,38 @@ enum Parse {
             var cache_read_input_tokens: Int?
             var cache_creation_input_tokens: Int?
         }
-        struct Message: Decodable { var model: String?; var usage: Usage? }
+        struct ToolInput: Decodable {
+            var command: String?
+            var file_path: String?
+            var path: String?
+            var pattern: String?
+        }
+        struct ContentBlock: Decodable {
+            var type: String?
+            var name: String?
+            var input: ToolInput?
+        }
+        enum ContentField: Decodable {
+            case blocks([ContentBlock])
+            case other
+            init(from decoder: Decoder) throws {
+                if let c = try? decoder.singleValueContainer(),
+                   let blocks = try? c.decode([ContentBlock].self) {
+                    self = .blocks(blocks)
+                } else {
+                    self = .other
+                }
+            }
+        }
+        struct Message: Decodable {
+            var model: String?
+            var usage: Usage?
+            var stop_reason: String?
+            var content: ContentField?
+        }
         var timestamp: String?
         var type: String?
+        var cwd: String?
         var message: Message?
     }
 
@@ -250,14 +617,28 @@ enum Parse {
     static func transcript(_ text: String, truncated: Bool) -> Transcript {
         var t = Transcript()
         var lastUsage: TranscriptLine.Usage?
+        var recentActions: [(hash: UInt64, label: String)] = []
         let decoder = JSONDecoder()
+
         for line in lines(text, dropFirst: truncated) {
             guard let l = try? decoder.decode(TranscriptLine.self, from: Data(line.utf8)) else { continue }
-            if let d = l.timestamp.flatMap({ iso.date(from: $0) }) {
+            let lineDate = l.timestamp.flatMap { iso.date(from: $0) }
+            if let d = lineDate {
                 if t.started == nil && !truncated { t.started = d }
                 t.lastActivity = d
             }
+            if let cwd = l.cwd, let proj = projectFromPath(cwd) {
+                t.projectKey = proj.key
+                t.projectName = proj.name
+            }
+
+            if l.type == "user" {
+                t.pendingToolUse = false
+                if let d = lineDate { t.lastProgress = d }
+                continue
+            }
             guard l.type == "assistant", let m = l.message else { continue }
+            if let d = lineDate { t.lastProgress = d }
             if let model = m.model, !model.hasPrefix("<") { t.model = oneLine(model, max: 40) }
             // One reply can span several lines that repeat the same usage; count it once.
             if let u = m.usage, u != lastUsage {
@@ -268,8 +649,53 @@ enum Parse {
                 let sum: Tokens = t.tokens ?? Tokens()
                 t.tokens = sum + add
             }
+
+            var sawToolUse = false
+            if case .blocks(let blocks) = m.content {
+                for b in blocks where b.type == "tool_use" {
+                    sawToolUse = true
+                    let action = classifyToolUse(name: b.name ?? "", input: b.input)
+                    t.currentAction = action.label
+                    if let tool = action.installTool {
+                        t.installTool = tool
+                        t.installAt = lineDate ?? t.lastActivity
+                    }
+                    recentActions.append((action.signature, action.label))
+                    if recentActions.count > 12 { recentActions.removeFirst(recentActions.count - 12) }
+                }
+            }
+            if sawToolUse {
+                t.pendingToolUse = true
+            } else if m.stop_reason == "end_turn" {
+                t.pendingToolUse = false
+                t.currentAction = nil
+            }
         }
+        t.repeatingAction = detectRepeatingAction(in: recentActions)
         return t
+    }
+
+    private static func classifyToolUse(
+        name: String, input: TranscriptLine.ToolInput?
+    ) -> (label: String, installTool: String?, signature: UInt64) {
+        let lower = name.lowercased()
+        if lower == "bash", let cmd = input?.command, !cmd.isEmpty {
+            return classifyCommand(cmd)
+        }
+        let target = input?.file_path ?? input?.path ?? input?.pattern ?? ""
+        let sig = fnv1a64(lower + ":" + target.lowercased())
+        let label: String
+        switch lower {
+        case "read": label = "Reading files"
+        case "edit", "multiedit", "notebookedit": label = "Editing files"
+        case "write": label = "Writing files"
+        case "grep", "glob": label = "Searching codebase"
+        case "websearch", "webfetch": label = "Checking docs"
+        case "agent", "task": label = "Running subagent"
+        case "bash": label = "Running command"
+        default: label = name.isEmpty ? "Working" : "Using \(oneLine(name, max: 24))"
+        }
+        return (label, nil, sig)
     }
 
     static func auth(_ data: Data) -> AuthStatus? { try? JSONDecoder().decode(AuthStatus.self, from: data) }
@@ -311,6 +737,13 @@ enum Fmt {
         let n = Int(s)
         return n < 3600 ? String(format: "%dm %02ds", n / 60, n % 60)
                         : String(format: "%dh %02dm", n / 3600, n % 3600 / 60)
+    }
+
+    /// Compact duration for warnings such as "6m" or "1h 12m".
+    static func shortMinutes(_ s: Double) -> String {
+        guard s.isFinite, s >= 60, s < 1e9 else { return "<1m" }
+        let m = Int(s / 60)
+        return m < 60 ? "\(m)m" : "\(m / 60)h \(m % 60)m"
     }
 
     static func count(_ n: Int?) -> String {

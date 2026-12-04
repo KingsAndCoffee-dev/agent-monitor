@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let simpleWidth: CGFloat = 280
     private let detailedSizeKey = "detailedPanelSize"     // restored when Simple view is turned off
     private var panelIsSimple = false                     // the mode the window is sized for
+    private var latestSimpleOverflow: CGFloat = 0         // applied when not live-resizing below 1400 pt
     private var panel: MonitorPanel!
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
@@ -123,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard simple != panelIsSimple else { return }
         if simple { defaults.set(NSStringFromSize(panel.frame.size), forKey: detailedSizeKey) }
         panelIsSimple = simple
+        latestSimpleOverflow = 0
         panel.minSize = simple ? Theme.simpleMin : Theme.panelMin
         // The height follows the content once SwiftUI has laid it out.
         resizePanel(to: simple ? NSSize(width: simpleWidth, height: panel.frame.height) : detailedSize())
@@ -134,12 +136,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func fitSimpleHeight(by overflow: CGFloat) {
+        latestSimpleOverflow = overflow
         // Not during SwiftUI's layout pass, which would re-enter it.
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.panelIsSimple, abs(overflow) >= 1 else { return }
-            self.resizePanel(to: NSSize(width: self.panel.frame.width,
-                                        height: self.panel.frame.height + overflow))
+            self?.applySimpleHeightFit()
         }
+    }
+
+    private func applySimpleHeightFit() {
+        guard panelIsSimple, panel.frame.width < Theme.wideSplitWidth else {
+            latestSimpleOverflow = 0
+            return
+        }
+        guard !panel.inLiveResize, abs(latestSimpleOverflow) >= 1 else { return }
+        let overflow = latestSimpleOverflow
+        latestSimpleOverflow = 0
+        resizePanel(to: NSSize(width: panel.frame.width,
+                               height: panel.frame.height + overflow))
     }
 
     /// Keeps the top-left corner where it is.
@@ -194,7 +207,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         p.setFrame(clamp(frame), display: false)
 
         let host = HostView(rootView: RootView(store: store, settings: settings,
-                                               accounts: accounts, actions: actions))
+                                               accounts: accounts, actions: actions,
+                                               initialWidth: p.frame.width))
         host.sizingOptions = []
         let container = NSView(frame: NSRect(origin: .zero, size: size))
         container.autoresizingMask = [.width, .height]
@@ -203,6 +217,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         container.addSubview(host)
         p.contentView = container
         p.setFrameAutosaveName(frameName)
+        NotificationCenter.default.publisher(for: NSWindow.didEndLiveResizeNotification, object: p)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.applySimpleHeightFit() }
+            .store(in: &subscriptions)
         panel = p
     }
 
