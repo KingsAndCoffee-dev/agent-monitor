@@ -1,0 +1,72 @@
+import Foundation
+
+/// General settings, kept in UserDefaults and applied live.
+final class AppSettings: ObservableObject {
+    static let intervals = [5, 10, 30, 60]
+    private let defaults = UserDefaults.standard
+
+    @Published var refreshSeconds: Int { didSet { defaults.set(refreshSeconds, forKey: "refreshSeconds") } }
+    @Published var showAntigravity: Bool { didSet { defaults.set(showAntigravity, forKey: "showAntigravity") } }
+    @Published var showClaude: Bool { didSet { defaults.set(showClaude, forKey: "showClaude") } }
+    /// The one state behind both the push pin and "Always on top".
+    @Published var pinned: Bool { didSet { defaults.set(pinned, forKey: "pinned") } }
+    /// Mirrors whether the LaunchAgent file exists; change it with `setLaunchAtLogin`.
+    @Published private(set) var launchAtLogin = LaunchAgent.isEnabled
+
+    init() {
+        defaults.register(defaults: ["refreshSeconds": 5, "showAntigravity": true,
+                                     "showClaude": true, "pinned": true])
+        let saved = defaults.integer(forKey: "refreshSeconds")
+        refreshSeconds = Self.intervals.contains(saved) ? saved : 5
+        let agy = defaults.bool(forKey: "showAntigravity")
+        let claude = defaults.bool(forKey: "showClaude")
+        showAntigravity = agy || !claude
+        showClaude = claude || !agy
+        pinned = defaults.bool(forKey: "pinned")
+    }
+
+    func syncLaunchAtLogin() { launchAtLogin = LaunchAgent.isEnabled }
+
+    func setLaunchAtLogin(_ on: Bool) {
+        do { try LaunchAgent.set(on) } catch {
+            ErrorLog.shared.log("login-item", "could not \(on ? "write" : "remove") the LaunchAgent file")
+        }
+        syncLaunchAtLogin()
+    }
+}
+
+/// The same login item `install.sh --login` writes. SMAppService is not used.
+enum LaunchAgent {
+    static var path: String { NSHomeDirectory() + "/Library/LaunchAgents/local.agentmonitor.plist" }
+    static var installedExecutable: String {
+        NSHomeDirectory() + "/Applications/AgentMonitor.app/Contents/MacOS/AgentMonitor"
+    }
+    static var isEnabled: Bool { FileManager.default.fileExists(atPath: path) }
+
+    /// Keep byte-for-byte in step with the heredoc in install.sh.
+    static func plist(executable: String) -> String {
+        """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+          <key>Label</key><string>local.agentmonitor</string>
+          <key>ProgramArguments</key><array><string>\(executable)</string></array>
+          <key>RunAtLoad</key><true/>
+        </dict>
+        </plist>
+
+        """
+    }
+
+    static func set(_ on: Bool) throws {
+        let fm = FileManager.default
+        if on {
+            try fm.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
+                                   withIntermediateDirectories: true)
+            try plist(executable: installedExecutable).write(toFile: path, atomically: true, encoding: .utf8)
+        } else if isEnabled {
+            try fm.removeItem(atPath: path)
+        }
+    }
+}

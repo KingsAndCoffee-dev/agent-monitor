@@ -69,6 +69,153 @@ enum SelfTest {
         check("auth text", auth?.text == "Signed in - pro (claude.ai)")
         check("auth signed out", Parse.auth(Data(#"{"loggedIn":false}"#.utf8))?.text == "Not signed in")
         check("formatting", Fmt.duration(3720) == "1h 02m" && Fmt.count(1500) == "1.5K" && Fmt.cost(nil) == notAvailable)
+        webTests(check)
+        urlTests(check)
+        errorLogTests(check)
+        loginItemTest(check)
         return ok
+    }
+
+    private static func usage(_ r: WebParse) -> WebUsage? {
+        if case .usage(let u) = r { return u }
+        return nil
+    }
+
+    private static func isFailure(_ r: WebParse) -> Bool {
+        if case .failed = r { return true }
+        return false
+    }
+
+    private static func webTests(_ check: (String, Bool) -> Void) {
+        let claudePage = """
+        Settings
+        General
+        Billing
+        Usage
+        Claude Code
+        Plan usage limits
+        Max (20x)
+        Current session
+        Resets in 3 hr 12 min
+        42% used
+        Weekly limits
+        Learn more about usage limits
+        All models
+        Resets Thu 10:00 AM
+        18% used
+        Sonnet only
+        3% used
+        Resets Fri 9:00 AM
+        Last updated: just now
+        Extra usage
+        $12.34 spent
+        Resets Jan 1
+        24% used
+        $50
+        Monthly spend limit
+        """
+        let c = usage(WebParsers.claude(claudePage))
+        check("web claude plan", c?.plan == "Max (20x)")
+        check("web claude session", c?.limits.first == UsageLimit(
+            name: "Current session", percent: 42, isRemaining: false, reset: "in 3 hr 12 min"))
+        check("web claude weekly rows", c?.limits.map(\.name) == ["Current session", "Weekly, all models", "Weekly, sonnet only"]
+              && c?.limits.map(\.percent) == [42, 18, 3])
+        check("web claude reset above or below", c?.limits.map(\.reset) == ["in 3 hr 12 min", "Thu 10:00 AM", "Fri 9:00 AM"])
+        check("web claude extra usage", c?.spend == "$12.34 spent, limit $50, 24% used")
+        check("web claude no plan guess", usage(WebParsers.claude("Current session\n5% used"))?.plan == nil)
+        check("web claude reset keeps only date words",
+              usage(WebParsers.claude("Current session\nResets in 2 hr for me@example.com\n5% used"))?.limits.first?.reset == "in 2 hr")
+        check("web claude login page", WebParsers.claude(
+            "Think fast, build faster\nContinue with Google\nOR\nContinue with email") == .notSignedIn)
+        check("web claude garbage is an error", isFailure(WebParsers.claude("lorem ipsum 50% off\n%%%\n999% used"))
+              && isFailure(WebParsers.claude("")) && isFailure(WebParsers.claude("Current session\nResets soon")))
+        check("web claude out of range ignored", isFailure(WebParsers.claude("Current session\n250% used")))
+        check("web claude challenge page", isFailure(WebParsers.claude("Just a moment...\nVerify you are human")))
+
+        let agyPage = """
+        Models & Usage
+        Plan: Google AI Pro
+        Gemini models
+        Weekly limit
+        87% remaining
+        Refreshes in 5 days, 3 hours
+        5h limit
+        40.5% remaining · Resets in 2h 10m
+        Claude and GPT models
+        Weekly limit
+        100%
+        5h limit
+        0% remaining
+        AI credits: 1,200
+        """
+        let a = usage(WebParsers.antigravity(agyPage))
+        check("web agy plan and credits", a?.plan == "Google AI Pro" && a?.credits == "1,200")
+        check("web agy groups", a?.limits.map(\.group) == ["Gemini models", "Gemini models",
+                                                        "Claude and GPT models", "Claude and GPT models"])
+        check("web agy windows and percents", a?.limits.map(\.name) == ["Weekly limit", "5h limit", "Weekly limit", "5h limit"]
+              && a?.limits.map(\.percent) == [87, 40.5, 100, 0] && a?.limits.allSatisfy(\.isRemaining) == true)
+        check("web agy resets", a?.limits.map(\.reset) == ["in 5 days, 3 hours", "in 2h 10m", nil, nil])
+        let older = usage(WebParsers.antigravity(
+            "GEMINI MODELS\nWeekly Limit Remaining: 62%\nFive Hour Limit Remaining\n9%\nModel: Gemini 4 Carbon\n$3.20 spent"))
+        check("web agy older wording", older?.limits.map(\.name) == ["Weekly limit", "5h limit"]
+              && older?.limits.map(\.percent) == [62, 9])
+        check("web agy model and cost", older?.model == "Gemini 4 Carbon" && older?.spend == "$3.20 spent")
+        check("web agy used is not remaining",
+              usage(WebParsers.antigravity("Weekly limit\n30% used"))?.limits.first?.usedFraction == 0.3)
+        check("web agy login page", WebParsers.antigravity(
+            "Sign in\nUse your Google Account\nEmail or phone\nNext") == .notSignedIn)
+        check("web agy garbage is an error", isFailure(WebParsers.antigravity("Save 20% today\nGoogle AI Pro\n1,000 AI credits a month"))
+              && isFailure(WebParsers.antigravity("")) && isFailure(WebParsers.antigravity("Weekly limit\nunavailable")))
+    }
+
+    private static func urlTests(_ check: (String, Bool) -> Void) {
+        func url(_ s: String) -> URL { URL(string: s)! }
+        let c = WebProviderConfig.claude, a = WebProviderConfig.antigravity
+        check("url claude signed in", c.isSignedInURL(url("https://claude.ai/new"))
+              && c.isSignedInURL(url("https://claude.ai/settings/usage")))
+        check("url claude not signed in", !c.isSignedInURL(url("https://claude.ai/login"))
+              && !c.isSignedInURL(url("https://claude.ai/")) && !c.isSignedInURL(url("https://claude.ai/newsroom"))
+              && !c.isSignedInURL(url("https://claude.ai.example.com/new")))
+        check("url login pages", c.isLoginURL(url("https://claude.ai/login?returnTo=x"))
+              && a.isLoginURL(url("https://accounts.google.com/v3/signin/identifier")))
+        check("url google", a.isSignedInURL(url("https://antigravity.google.com/"))
+              && !a.isSignedInURL(url("https://accounts.google.com/ServiceLogin?continue=https://antigravity.google.com/")))
+    }
+
+    private static func errorLogTests(_ check: (String, Bool) -> Void) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("am-selftest-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = ErrorLog(directory: dir, maxBytes: 400)
+        let start = Date()
+        func text() -> String { (try? String(contentsOf: log.file, encoding: .utf8)) ?? "" }
+
+        log.log("test", "boom for me@example.com", now: start)
+        log.log("test", "boom for me@example.com", now: start.addingTimeInterval(60))
+        log.flush()
+        let first = log.lastLine() ?? ""
+        check("log line format", first.range(
+            of: #"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d \[test\] boom for \[email hidden\]$"#,
+            options: .regularExpression) != nil)
+        check("log repeat suppressed", text().components(separatedBy: "boom").count == 2)
+        log.log("test", "boom for me@example.com", now: start.addingTimeInterval(601))
+        log.flush()
+        check("log repeat count", log.lastLine()?.hasSuffix("(repeated 1 more times)") == true)
+        for i in 0..<12 { log.log("test", "filler number \(i)", now: start) }
+        log.flush()
+        let size = text().utf8.count
+        check("log rotates", size <= 400
+              && FileManager.default.fileExists(atPath: dir.appendingPathComponent("errors.log.1").path))
+        log.clear()
+        check("log cleared", log.lastLine() == nil && text().hasPrefix("#"))
+    }
+
+    private static func loginItemTest(_ check: (String, Bool) -> Void) {
+        // The expected text is the heredoc in install.sh.
+        let expected = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            + "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+            + "<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>local.agentmonitor</string>\n"
+            + "  <key>ProgramArguments</key><array><string>/x/AgentMonitor</string></array>\n"
+            + "  <key>RunAtLoad</key><true/>\n</dict>\n</plist>\n"
+        check("login item matches install.sh", LaunchAgent.plist(executable: "/x/AgentMonitor") == expected)
     }
 }

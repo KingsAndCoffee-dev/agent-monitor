@@ -7,7 +7,7 @@ enum StatusCommand {
     var tool: String { self == .agyDaemon ? "agy" : "claude" }
     var arguments: [String] { self == .agyDaemon ? ["remote-control", "status"] : ["auth", "status"] }
 
-    enum Outcome { case output(Data), notFound, timedOut, failed }
+    enum Outcome { case output(Data, exit: Int32), notFound, timedOut, failed }
 
     private final class Buffer {
         private let lock = NSLock()
@@ -51,7 +51,7 @@ enum StatusCommand {
             return .timedOut
         }
         _ = eof.wait(timeout: .now() + 0.5)
-        return .output(buffer.value)
+        return .output(buffer.value, exit: process.terminationStatus)
     }
 }
 
@@ -61,28 +61,66 @@ struct FileInfo: Equatable {
 
 /// Read-only file access. Symlinks and special files are skipped.
 enum Files {
+    /// A missing file is normal; anything else is logged. Only the file name is
+    /// recorded, because folder names under ~/.claude spell out project paths.
+    private static func report(_ error: Error, _ what: String, _ path: String) {
+        let e = error as NSError
+        if e.domain == NSCocoaErrorDomain
+            && (e.code == NSFileNoSuchFileError || e.code == NSFileReadNoSuchFileError) { return }
+        ErrorLog.shared.log("files", "\(what) \((path as NSString).lastPathComponent) (\(e.domain) \(e.code))")
+    }
+
     static func info(_ path: String) -> FileInfo? {
-        guard let a = try? FileManager.default.attributesOfItem(atPath: path),
-              a[.type] as? FileAttributeType == .typeRegular,
+        let a: [FileAttributeKey: Any]
+        do { a = try FileManager.default.attributesOfItem(atPath: path) } catch {
+            report(error, "cannot inspect", path)
+            return nil
+        }
+        guard a[.type] as? FileAttributeType == .typeRegular,
               let m = a[.modificationDate] as? Date, let s = a[.size] as? NSNumber else { return nil }
         return FileInfo(path: path, modified: m, size: s.intValue)
     }
 
+    static func names(_ dir: String) -> [String] {
+        do { return try FileManager.default.contentsOfDirectory(atPath: dir) } catch {
+            // Plain files sitting among the folders are not an error.
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: dir, isDirectory: &isDir), isDir.boolValue {
+                report(error, "cannot list", dir)
+            }
+            return []
+        }
+    }
+
     /// Newest first.
     static func list(_ dir: String, where match: (String) -> Bool) -> [FileInfo] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
-        return names.filter(match).compactMap { info(dir + "/" + $0) }.sorted { $0.modified > $1.modified }
+        names(dir).filter(match).compactMap { info(dir + "/" + $0) }.sorted { $0.modified > $1.modified }
     }
 
     static func tail(_ f: FileInfo, bytes: Int) -> (data: Data, truncated: Bool)? {
-        guard let h = FileHandle(forReadingAtPath: f.path) else { return nil }
+        let h: FileHandle
+        do { h = try FileHandle(forReadingFrom: URL(fileURLWithPath: f.path)) } catch {
+            report(error, "cannot open", f.path)
+            return nil
+        }
         defer { try? h.close() }
         do {
             let size = Int(try h.seekToEnd())
             let start = max(0, size - bytes)
             try h.seek(toOffset: UInt64(start))
             return (try h.read(upToCount: bytes) ?? Data(), start > 0)
-        } catch { return nil }
+        } catch {
+            report(error, "cannot read", f.path)
+            return nil
+        }
+    }
+
+    /// Logs a result file that is not JSON at all. A very new one may still be
+    /// being written, so it is left alone.
+    static func checkJSON(_ data: Data, _ f: FileInfo) {
+        guard Date().timeIntervalSince(f.modified) > 60,
+              (try? JSONSerialization.jsonObject(with: data)) == nil else { return }
+        ErrorLog.shared.log("parse", "invalid JSON in \((f.path as NSString).lastPathComponent)")
     }
 
     static func tailText(_ f: FileInfo, bytes: Int) -> (text: String, truncated: Bool)? {
@@ -153,6 +191,11 @@ final class Store: ObservableObject {
     private let fileQueue = DispatchQueue(label: "agentmonitor.files", qos: .utility)
     private let commandQueue = DispatchQueue(label: "agentmonitor.commands", qos: .utility)
     private var timers: [DispatchSourceTimer] = []
+    private let settings: AppSettings
+
+    init(settings: AppSettings) {
+        self.settings = settings
+    }
 
     // Used on fileQueue only.
     private let agyRuns = ParseCache<AgyRun>()
@@ -183,16 +226,22 @@ final class Store: ObservableObject {
     }
 
     var overall: RunStatus {
-        let both: [RunStatus] = [agyStatus, claudeStatus]
+        // A hidden tab does not colour the icon.
+        var both: [RunStatus] = []
+        if settings.showAntigravity { both.append(agyStatus) }
+        if settings.showClaude { both.append(claudeStatus) }
         let priority: [RunStatus] = [.error, .notSignedIn, .running, .idle]
         return priority.first { both.contains($0) } ?? .unknown
     }
 
     // MARK: Refresh
 
-    func start() {
-        schedule(fileQueue, every: 5) { [weak self] in self?.refreshFiles() }
-        schedule(commandQueue, every: 30) { [weak self] in self?.refreshCommands() }
+    /// Also used to apply a new interval. The status commands run at most every 30 s.
+    func start(every seconds: Int) {
+        timers.forEach { $0.cancel() }
+        timers = []
+        schedule(fileQueue, every: seconds) { [weak self] in self?.refreshFiles() }
+        schedule(commandQueue, every: max(seconds, 30)) { [weak self] in self?.refreshCommands() }
     }
 
     private func schedule(_ queue: DispatchQueue, every seconds: Int, _ work: @escaping () -> Void) {
@@ -218,7 +267,12 @@ final class Store: ObservableObject {
         let results = Files.list("/tmp") { $0.hasPrefix("agy") && $0.hasSuffix(".json") }
         agyRuns.keep(only: results)
         for f in results where out.run == nil {
-            out.run = agyRuns.get(f) { Files.whole($0).flatMap { Parse.agyRun($0, modified: f.modified) } }
+            out.run = agyRuns.get(f) { f in
+                Files.whole(f).flatMap { data in
+                    Files.checkJSON(data, f)
+                    return Parse.agyRun(data, modified: f.modified)
+                }
+            }
         }
         if let f = Files.info("/tmp/agy.log") {
             out.logModified = f.modified
@@ -240,13 +294,18 @@ final class Store: ObservableObject {
         let results = Files.list("/tmp") { $0.hasPrefix("claude-") && $0.hasSuffix(".json") }
         claudeRuns.keep(only: results)
         let all = results.compactMap { f in
-            claudeRuns.get(f) { Files.whole($0).flatMap { Parse.claudeRun($0, modified: f.modified) } }
+            claudeRuns.get(f) { f in
+                Files.whole(f).flatMap { data in
+                    Files.checkJSON(data, f)
+                    return Parse.claudeRun(data, modified: f.modified)
+                }
+            }
         }
         out.runs = Array(all.prefix(5))
         out.todayCost = ClaudeFiles.sum(all.filter { Calendar.current.isDateInToday($0.modified) })
 
         let root = NSHomeDirectory() + "/.claude/projects"
-        let dirs = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
+        let dirs = Files.names(root)
         let newest = Array(dirs.flatMap { d in Files.list(root + "/" + d) { $0.hasSuffix(".jsonl") } }
             .sorted { $0.modified > $1.modified }.prefix(3))
         transcripts.keep(only: newest)
@@ -265,19 +324,29 @@ final class Store: ObservableObject {
 
     private func refreshCommands() {
         var info = CommandInfo()
+        // Command output is never logged, only what went wrong.
+        func report(_ command: String, _ problem: String) {
+            ErrorLog.shared.log("status", "`\(command)` \(problem)")
+        }
+        let agyName = "agy remote-control status", claudeName = "claude auth status"
         switch StatusCommand.agyDaemon.run() {
-        case .output(let d): info.daemonState = Parse.daemonState(String(decoding: d, as: UTF8.self)) ?? notAvailable
-        case .notFound: info.daemonState = "agy not found"
-        case .timedOut: info.daemonState = "Timed out"
-        case .failed: info.daemonState = notAvailable
+        case .output(let d, let code):
+            let state = Parse.daemonState(String(decoding: d, as: UTF8.self))
+            info.daemonState = state ?? notAvailable
+            if state == nil { report(agyName, "gave no daemon state (exit \(code))") }
+        case .notFound: info.daemonState = "agy not found"; report(agyName, "failed: agy not found")
+        case .timedOut: info.daemonState = "Timed out"; report(agyName, "timed out")
+        case .failed: info.daemonState = notAvailable; report(agyName, "could not be started")
         }
         switch StatusCommand.claudeAuth.run() {
-        case .output(let d):
+        case .output(let d, let code):
+            // Signed out exits non-zero but still prints readable JSON.
             info.auth = Parse.auth(d)
             info.authText = info.auth?.text ?? notAvailable
-        case .notFound: info.authText = "claude not found"
-        case .timedOut: info.authText = "Timed out"
-        case .failed: info.authText = notAvailable
+            if info.auth?.loggedIn == nil { report(claudeName, "output could not be parsed (exit \(code))") }
+        case .notFound: info.authText = "claude not found"; report(claudeName, "failed: claude not found")
+        case .timedOut: info.authText = "Timed out"; report(claudeName, "timed out")
+        case .failed: info.authText = notAvailable; report(claudeName, "could not be started")
         }
         DispatchQueue.main.async {
             if info != self.commands { self.commands = info }

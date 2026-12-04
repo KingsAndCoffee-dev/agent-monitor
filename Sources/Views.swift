@@ -1,11 +1,9 @@
 import AppKit
 import SwiftUI
 
-final class PanelState: ObservableObject {
-    @Published var pinned: Bool
-    var onPin: (Bool) -> Void = { _ in }
-    var onClose: () -> Void = {}
-    init(pinned: Bool) { self.pinned = pinned }
+struct PanelActions {
+    var close: () -> Void
+    var openSettings: () -> Void
 }
 
 enum MonitorTab: String, CaseIterable {
@@ -14,8 +12,19 @@ enum MonitorTab: String, CaseIterable {
 
 struct RootView: View {
     @ObservedObject var store: Store
-    @ObservedObject var panel: PanelState
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var accounts: WebAccounts
+    let actions: PanelActions
     @AppStorage("selectedTab") private var tab = MonitorTab.antigravity
+
+    private var visibleTabs: [MonitorTab] {
+        MonitorTab.allCases.filter { $0 == .claude ? settings.showClaude : settings.showAntigravity }
+    }
+
+    /// The saved choice, unless that tab is now hidden.
+    private var shownTab: MonitorTab {
+        visibleTabs.contains(tab) ? tab : visibleTabs.first ?? .antigravity
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -23,20 +32,26 @@ struct RootView: View {
             tabBar
             ScrollView {
                 VStack(spacing: 6) {
-                    switch tab {
-                    case .antigravity: AgyView(store: store)
-                    case .claude: ClaudeView(store: store)
+                    switch shownTab {
+                    case .antigravity:
+                        WebUsageCard(provider: .antigravity, account: accounts[.antigravity],
+                                     openSettings: actions.openSettings)
+                        AgyView(store: store)
+                    case .claude:
+                        WebUsageCard(provider: .claude, account: accounts[.claude],
+                                     openSettings: actions.openSettings)
+                        ClaudeView(store: store)
                     }
                 }
                 .padding(8)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Carbon())
+        .background(GlassBackground(cornerRadius: 10))
         .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border, lineWidth: 1))
         .foregroundColor(Theme.text)
         .font(.system(size: 11).monospacedDigit())
+        .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
     }
 
@@ -46,14 +61,14 @@ struct RootView: View {
                 .accessibilityLabel("Overall status: \(store.overall.rawValue)")
             Text("Agent Monitor").font(.system(size: 12, weight: .semibold))
             Spacer()
-            iconButton(panel.pinned ? "pin.fill" : "pin", panel.pinned ? "Stop keeping on top" : "Keep on top",
-                       color: panel.pinned ? Theme.accent : Theme.muted) { panel.onPin(!panel.pinned) }
-            iconButton("xmark", "Hide panel", color: Theme.muted) { panel.onClose() }
+            iconButton("gearshape", "Settings", color: Theme.muted) { actions.openSettings() }
+            iconButton(settings.pinned ? "pin.fill" : "pin", settings.pinned ? "Stop keeping on top" : "Keep on top",
+                       color: settings.pinned ? Theme.accent : Theme.muted) { settings.pinned.toggle() }
+            iconButton("xmark", "Hide panel", color: Theme.muted) { actions.close() }
         }
         .padding(.horizontal, 10)
         .frame(height: 30)
         .background(DragArea())
-        .background(Carbon())
     }
 
     private func iconButton(_ symbol: String, _ label: String, color: Color, action: @escaping () -> Void) -> some View {
@@ -68,27 +83,27 @@ struct RootView: View {
 
     private var tabBar: some View {
         HStack(spacing: 4) {
-            ForEach(MonitorTab.allCases, id: \.self) { t in
+            ForEach(visibleTabs, id: \.self) { t in
                 let status = t == .antigravity ? store.agyStatus : store.claudeStatus
                 Button { tab = t } label: {
                     HStack(spacing: 6) {
                         Circle().fill(Theme.color(status)).frame(width: 6, height: 6)
                         Text(t.rawValue).font(.system(size: 12, weight: .medium))
                     }
-                    .foregroundColor(tab == t ? Theme.text : Theme.muted)
+                    .foregroundColor(shownTab == t ? Theme.text : Theme.muted)
                     .frame(maxWidth: .infinity).frame(height: 26)
-                    .background(tab == t ? Theme.surface2 : Color.clear)
-                    .overlay(alignment: .bottom) {
-                        Rectangle().fill(tab == t ? Theme.accent : Color.clear).frame(height: 2)
+                    .background {
+                        if shownTab == t {
+                            Color.clear.frosted(RoundedRectangle(cornerRadius: 8), tint: Theme.highlight)
+                        }
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityAddTraits(tab == t ? .isSelected : [])
+                .accessibilityAddTraits(shownTab == t ? .isSelected : [])
             }
         }
-        .background(Carbon())
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+        .padding(.horizontal, 8)
     }
 }
 
@@ -169,7 +184,6 @@ struct ClaudeView: View {
         }
         Card {
             Row("Account", store.commands.authText)
-            Row("Plan limit", "not exposed by CLI")
             Row("Cost today (saved runs)", Fmt.cost(c.todayCost), Theme.accent)
             Row("Cost, \(c.runs.count) listed runs", Fmt.cost(c.totalCost))
             Row("Tokens, \(c.runs.count) listed runs", Fmt.count(c.totalTokens?.total))
@@ -213,6 +227,86 @@ struct ClaudeView: View {
     }
 }
 
+// MARK: Signed-in web usage
+
+struct WebUsageCard: View {
+    let provider: WebProvider
+    let account: WebAccount
+    let openSettings: () -> Void
+
+    private var source: String { provider == .claude ? "claude.ai" : "Google web page" }
+
+    var body: some View {
+        Card {
+            HStack {
+                Text("Plan usage (\(source))").foregroundColor(Theme.muted)
+                Spacer()
+                if account.signedIn, let updated = account.updated {
+                    Text("\(account.warning == nil ? "Updated" : "Stale, from") \(Fmt.time(updated))")
+                        .foregroundColor(account.warning == nil ? Theme.muted : Theme.warning)
+                }
+            }
+            if let warning = account.warning { WarningRow(message: warning) }
+            if !account.signedIn {
+                Button(action: openSettings) {
+                    Text("Sign in from Settings").foregroundColor(Theme.accent).underline()
+                }
+                .buttonStyle(.plain)
+            } else if let usage = account.usage {
+                values(usage).opacity(account.warning == nil ? 1 : 0.6)
+            } else if account.warning == nil {
+                Text("Loading…").foregroundColor(Theme.muted)
+            }
+        }
+    }
+
+    @ViewBuilder private func values(_ u: WebUsage) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let plan = u.plan { Row("Plan", plan) }
+            if let model = u.model { Row("Model", model) }
+            ForEach(Array(u.limits.enumerated()), id: \.offset) { i, limit in
+                if let group = limit.group, i == 0 || u.limits[i - 1].group != group {
+                    Text(group).fontWeight(.semibold).padding(.top, 2)
+                }
+                limitRow(limit)
+            }
+            if let spend = u.spend { Row(provider == .claude ? "Extra usage" : "Cost", spend) }
+            if let credits = u.credits { Row("AI credits", credits) }
+        }
+    }
+
+    private func limitRow(_ limit: UsageLimit) -> some View {
+        let used = limit.usedFraction
+        let color = used >= 0.9 ? Theme.danger : (used >= 0.7 ? Theme.warning : Theme.accent)
+        return VStack(alignment: .leading, spacing: 2) {
+            Row(limit.name, limit.percentText)
+            // The bar always shows how much has been used.
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.highlight)
+                    Capsule().fill(color).frame(width: max(0, g.size.width * used))
+                }
+            }
+            .frame(height: 3)
+            .accessibilityHidden(true)
+            if let reset = limit.reset {
+                Text("Resets \(reset)").foregroundColor(Theme.muted).font(.system(size: 10))
+            }
+        }
+    }
+}
+
+struct WarningRow: View {
+    let message: String
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
+            Text(message).foregroundColor(Theme.warning).lineLimit(2).help(message)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 // MARK: Pieces
 
 struct Row: View {
@@ -242,8 +336,7 @@ struct Pill: View {
             Text(status.rawValue).font(.system(size: 12, weight: .semibold)).foregroundColor(Theme.color(status))
         }
         .padding(.horizontal, 8).padding(.vertical, 3)
-        .background(Capsule().fill(Theme.bg))
-        .overlay(Capsule().strokeBorder(Theme.color(status), lineWidth: 1))
+        .frosted(Capsule(), tint: Theme.color(status).opacity(0.16))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Status: \(status.rawValue)")
     }

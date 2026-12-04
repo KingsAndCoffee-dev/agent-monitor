@@ -1,0 +1,107 @@
+import AppKit
+import SwiftUI
+
+/// The newest error line. An object rather than @State, whose macro plugin the
+/// Command Line Tools do not ship.
+final class LastError: ObservableObject {
+    @Published private(set) var line: String?
+    func read() { line = ErrorLog.shared.lastLine() }
+}
+
+struct SettingsView: View {
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var accounts: WebAccounts
+    let resetSize: () -> Void
+    @StateObject private var lastError = LastError()
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                heading("General")
+                Card { general }
+                heading("Accounts")
+                ForEach(WebProvider.allCases, id: \.self) { p in Card { account(p) } }
+                Text("Sign-in happens on the provider's own page. Sessions stay in this app's web data store.")
+                    .foregroundColor(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                heading("Error log")
+                Card { errorLog }
+            }
+            .padding(10)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(GlassBackground().ignoresSafeArea())
+        .foregroundColor(Theme.text)
+        .font(.system(size: 11).monospacedDigit())
+        .tint(Theme.accent)
+        .environment(\.colorScheme, .dark)
+        .preferredColorScheme(.dark)
+        .onAppear { lastError.read() }
+        .onReceive(NotificationCenter.default.publisher(for: ErrorLog.didChange)) { _ in lastError.read() }
+    }
+
+    private func heading(_ text: String) -> some View {
+        Text(text).font(.system(size: 12, weight: .semibold)).padding(.top, 4)
+    }
+
+    private func toggle(_ label: String, _ isOn: Binding<Bool>) -> some View {
+        HStack {
+            Text(label).foregroundColor(Theme.muted)
+            Spacer()
+            Toggle(label, isOn: isOn).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+        }
+    }
+
+    @ViewBuilder private var general: some View {
+        HStack {
+            Text("Refresh every").foregroundColor(Theme.muted)
+            Spacer()
+            Picker("Refresh every", selection: $settings.refreshSeconds) {
+                ForEach(AppSettings.intervals, id: \.self) { Text("\($0) s").tag($0) }
+            }
+            .labelsHidden().pickerStyle(.segmented).fixedSize()
+        }
+        Text("Web usage pages are read at most every 2 minutes.").foregroundColor(Theme.muted)
+        // The last visible tab cannot be switched off.
+        toggle("Show Antigravity tab", $settings.showAntigravity)
+            .disabled(settings.showAntigravity && !settings.showClaude)
+        toggle("Show Claude tab", $settings.showClaude)
+            .disabled(settings.showClaude && !settings.showAntigravity)
+        toggle("Launch at login", Binding(get: { settings.launchAtLogin },
+                                          set: { settings.setLaunchAtLogin($0) }))
+        if settings.launchAtLogin && !FileManager.default.isExecutableFile(atPath: LaunchAgent.installedExecutable) {
+            WarningRow(message: "Login starts ~/Applications/AgentMonitor.app, which is not installed.")
+        }
+        toggle("Always on top (pinned)", $settings.pinned)
+        Button("Reset window size", action: resetSize)
+    }
+
+    @ViewBuilder private func account(_ p: WebProvider) -> some View {
+        let a = accounts[p]
+        HStack {
+            Text(p.title).font(.system(size: 12, weight: .medium))
+            Spacer()
+            Circle().fill(a.warning != nil ? Theme.danger : (a.signedIn ? Theme.success : Theme.warning))
+                .frame(width: 7, height: 7)
+            Text(a.statusText)
+        }
+        if let message = a.warning { WarningRow(message: message) }
+        HStack {
+            Button("Sign in") { accounts.signIn(p) }
+            Button("Sign out") { accounts.signOut(p) }
+        }
+    }
+
+    @ViewBuilder private var errorLog: some View {
+        Text("~/Library/Logs/AgentMonitor/errors.log").foregroundColor(Theme.muted).textSelection(.enabled)
+        Text(lastError.line ?? "No errors logged")
+            .foregroundColor(lastError.line == nil ? Theme.muted : Theme.text)
+            .lineLimit(3).textSelection(.enabled).help(lastError.line ?? "")
+        HStack {
+            Button("Open error log") {
+                ErrorLog.shared.ensureExists()
+                NSWorkspace.shared.open(ErrorLog.shared.file)
+            }
+            Button("Clear log") { ErrorLog.shared.clear() }
+        }
+    }
+}

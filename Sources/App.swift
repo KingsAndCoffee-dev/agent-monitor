@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @main
@@ -35,7 +36,9 @@ final class HostView: NSHostingView<RootView> {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private let store = Store()
+    private let settings: AppSettings
+    private let store: Store
+    private let accounts: WebAccounts
     private let defaults = UserDefaults.standard
     private let frameName = "AgentMonitorPanel"     // AppKit saves this frame in UserDefaults
     static let showNote = Notification.Name("local.agentmonitor.show")
@@ -44,27 +47,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let maxPanel = NSSize(width: 720, height: 900)
     private var panel: MonitorPanel!
     private var statusItem: NSStatusItem!
+    private var settingsWindow: NSWindow?
     private var shownStatus: RunStatus?
+    private var subscriptions: Set<AnyCancellable> = []
+
+    override init() {
+        let settings = AppSettings()
+        self.settings = settings
+        store = Store(settings: settings)
+        accounts = WebAccounts(settings: settings)
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        defaults.register(defaults: ["panelVisible": true, "pinned": true])
+        defaults.register(defaults: ["panelVisible": true])
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(showFromNote), name: Self.showNote, object: Bundle.main.bundleIdentifier)
+        NSApp.mainMenu = Windows.mainMenu()
         makePanel()
         makeStatusItem()
         store.onChange = { [weak self] in self?.updateIcon() }   // always called on the main queue
+        Windows.shared.onAllClosed = { [weak self] in
+            guard let self, self.defaults.bool(forKey: "panelVisible") else { return }
+            self.panel.orderFrontRegardless()
+        }
         // Defer start and the first show so SwiftUI can finish its initial
         // layout. Doing setFrame/store updates in this method re-entered layout.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.store.start()
+            self.observeSettings()
             if self.defaults.bool(forKey: "panelVisible") { self.setPanel(visible: true) }
         }
     }
 
-    /// Opening the app again (Finder, Spotlight) shows the panel.
+    /// Each publisher also delivers the current value, so this starts everything.
+    private func observeSettings() {
+        // @Published fires before the value is stored; receiving on the main
+        // queue runs these after it is.
+        settings.$refreshSeconds.removeDuplicates().receive(on: DispatchQueue.main)
+            .sink { [weak self] seconds in
+                self?.store.start(every: seconds)
+                self?.accounts.schedule(every: seconds)
+            }
+            .store(in: &subscriptions)
+        settings.$pinned.removeDuplicates().receive(on: DispatchQueue.main)
+            .sink { [weak self] pinned in
+                self?.panel.level = pinned ? .floating : .normal
+                Windows.shared.setFloating(pinned)
+            }
+            .store(in: &subscriptions)
+        settings.$showAntigravity.combineLatest(settings.$showClaude).receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.updateIcon()
+                self?.accounts.refreshMissing()
+            }
+            .store(in: &subscriptions)
+    }
+
+    /// Opening the app again (Finder, Spotlight, Dock) shows the panel.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         setPanel(visible: true)
+        Windows.shared.focusAll()
         return false
     }
 
@@ -91,15 +134,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         p.becomesKeyOnlyIfNeeded = true
         p.isMovableByWindowBackground = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.level = settings.pinned ? .floating : .normal
 
-        let state = PanelState(pinned: defaults.bool(forKey: "pinned"))
-        p.level = state.pinned ? .floating : .normal
-        state.onPin = { [weak self, weak state] pinned in
-            state?.pinned = pinned
-            self?.panel.level = pinned ? .floating : .normal
-            self?.defaults.set(pinned, forKey: "pinned")
-        }
-        state.onClose = { [weak self] in self?.setPanel(visible: false) }
+        let actions = PanelActions(
+            close: { [weak self] in self?.setPanel(visible: false) },
+            openSettings: { [weak self] in self?.openSettings() })
         // Restore the frame before SwiftUI is attached. Assigning an NSHostingView
         // as the content view and then calling setFrame/setContentSize during its
         // first layout is what logged layoutSubtreeIfNeeded recursion.
@@ -107,7 +146,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if p.setFrameUsingName(frameName) { frame = p.frame }
         p.setFrame(clamp(frame), display: false)
 
-        let host = HostView(rootView: RootView(store: store, panel: state))
+        let host = HostView(rootView: RootView(store: store, settings: settings,
+                                               accounts: accounts, actions: actions))
         host.sizingOptions = []
         let container = NSView(frame: NSRect(origin: .zero, size: size))
         container.autoresizingMask = [.width, .height]
@@ -117,6 +157,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         p.contentView = container
         p.setFrameAutosaveName(frameName)
         panel = p
+    }
+
+    private func openSettings() {
+        settings.syncLaunchAtLogin()
+        let window = settingsWindow ?? makeSettingsWindow()
+        settingsWindow = window
+        window.level = settings.pinned ? .floating : .normal
+        Windows.shared.show(window)
+    }
+
+    private func makeSettingsWindow() -> NSWindow {
+        let size = NSSize(width: 400, height: 560)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.title = "Agent Monitor Settings"
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.titlebarSeparatorStyle = .none
+        window.contentMinSize = NSSize(width: 360, height: 320)
+        let host = NSHostingView(rootView: SettingsView(
+            settings: settings, accounts: accounts, resetSize: { [weak self] in self?.resetPanelSize() }))
+        host.sizingOptions = []
+        host.frame = NSRect(origin: .zero, size: size)
+        window.contentView = host
+        window.center()
+        return window
+    }
+
+    /// Restores the default size, keeping the top-left corner where it is.
+    private func resetPanelSize() {
+        let old = panel.frame
+        let next = NSRect(x: old.minX, y: old.maxY - defaultSize.height,
+                          width: defaultSize.width, height: defaultSize.height)
+        panel.setFrame(clamp(next), display: true)
+        panel.saveFrame(usingName: frameName)
     }
 
     /// Keep the panel on a connected display. A saved frame can land on a

@@ -2,12 +2,11 @@ import AppKit
 import SwiftUI
 
 enum Theme {
-    static let bg = Color(hex: 0x0E1013)
-    static let surface = Color(hex: 0x171B20)
-    static let surface2 = Color(hex: 0x21272E)
-    static let border = Color(hex: 0x57616B)
+    static let bg = Color(hex: 0x0E1013)            // tint over the window glass
+    static let glass = Color.white.opacity(0.06)    // lifts a card off that glass
+    static let highlight = Color.white.opacity(0.14) // selected tab, bar track
     static let text = Color(hex: 0xE8EDF2)
-    static let muted = Color(hex: 0xA8B2BC)
+    static let muted = Color(hex: 0xBAC3CC)
     static let accent = Color(hex: 0x3DD6C6)
     static let success = Color(hex: 0x6FCB8A)
     static let warning = Color(hex: 0xE0B44A)
@@ -21,32 +20,6 @@ enum Theme {
         case .error: return danger
         }
     }
-
-    /// One 8 pt twill tile, drawn once at 2x.
-    static let weave: CGImage? = {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let c = CGContext(data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
-                                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
-        c.scaleBy(x: 2, y: 2)
-        func fill(_ hex: UInt32, _ x: Double, _ y: Double, _ w: Double, _ h: Double) {
-            c.setFillColor(NSColor(Color(hex: hex)).cgColor)
-            c.fill(CGRect(x: x, y: y, width: w, height: h))
-        }
-        fill(0x0E1013, 0, 0, 8, 8)
-        for (x, y) in [(4.0, 0.0), (0.0, 4.0)] { fill(0x14181D, x, y, 4, 2) }
-        for (x, y) in [(0.0, 0.0), (4.0, 4.0)] {
-            fill(0x1A2026, x, y, 4, 4)
-            fill(0x161B21, x, y, 2, 4)
-        }
-        c.setStrokeColor(NSColor(Color(hex: 0x2A3138)).cgColor)
-        c.setLineWidth(0.4)
-        for p in [[(0, 0), (4, 4)], [(8, 0), (4, 4), (8, 8)], [(0, 8), (4, 4)]] {
-            c.addLines(between: p.map { CGPoint(x: $0.0, y: $0.1) })
-            c.strokePath()
-        }
-        return c.makeImage()
-    }()
 }
 
 extension Color {
@@ -56,43 +29,63 @@ extension Color {
     }
 }
 
-struct Carbon: View {
-    var body: some View {
-        // Solid fill first so the view has a finite size. A lone tiled Image
-        // can report an unbounded size and recurse inside NSHostingView.
-        Theme.bg.overlay(
-            Canvas { ctx, size in
-                guard let tile = Theme.weave else { return }
-                let w = min(max(size.width, 0), 4096)
-                let h = min(max(size.height, 0), 4096)
-                guard w.isFinite, h.isFinite, w > 0, h > 0 else { return }
-                let img = Image(decorative: tile, scale: 2)
-                let tw: CGFloat = 8, th: CGFloat = 8
-                var y: CGFloat = 0
-                while y < h {
-                    var x: CGFloat = 0
-                    while x < w {
-                        ctx.draw(img, in: CGRect(x: x, y: y, width: tw, height: th))
-                        x += tw
-                    }
-                    y += th
-                }
-            }
-            .allowsHitTesting(false)
-        )
+/// Window background that blurs whatever is behind the window.
+struct WindowGlass: NSViewRepresentable {
+    var cornerRadius: CGFloat = 0
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = .active    // the panel is rarely the active window
+        view.appearance = NSAppearance(named: .darkAqua)
+        if cornerRadius > 0 { view.maskImage = Self.mask(cornerRadius) }
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+
+    /// SwiftUI clipping does not reach behind-window blur, so it needs its own mask.
+    private static func mask(_ radius: CGFloat) -> NSImage {
+        let side = radius * 2 + 1
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        return image
     }
 }
 
-/// Solid card for readable text, inside a thin carbon frame.
+/// The blur plus a dark tint, so text stays readable over a bright desktop.
+struct GlassBackground: View {
+    var cornerRadius: CGFloat = 0
+
+    var body: some View {
+        WindowGlass(cornerRadius: cornerRadius)
+            .overlay(Theme.bg.opacity(0.45).allowsHitTesting(false))
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+    }
+}
+
+extension View {
+    /// Borderless frosted fill behind a box.
+    func frosted<S: Shape>(_ shape: S, tint: Color = Theme.glass) -> some View {
+        background(shape.fill(tint))
+            .background(.ultraThinMaterial, in: shape)
+            .environment(\.colorScheme, .dark)
+    }
+}
+
+/// Borderless frosted-glass card.
 struct Card<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 4) { content }
-            .padding(8)
+            .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 5).fill(Theme.surface))
-            .padding(2)
-            .background(Carbon().clipShape(RoundedRectangle(cornerRadius: 7)))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.border.opacity(0.7), lineWidth: 1))
+            .frosted(RoundedRectangle(cornerRadius: 10))
     }
 }
