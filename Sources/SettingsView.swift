@@ -30,10 +30,11 @@ struct SettingsView: View {
             }
             .padding(10)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: Theme.settingsMin.width, maxWidth: .infinity,
+               minHeight: Theme.settingsMin.height, maxHeight: .infinity)
         .background(GlassBackground().ignoresSafeArea())
         .foregroundColor(Theme.text)
-        .font(.system(size: 11).monospacedDigit())
+        .font(.subheadline.monospacedDigit())
         .tint(Theme.accent)
         .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
@@ -42,7 +43,7 @@ struct SettingsView: View {
     }
 
     private func heading(_ text: String) -> some View {
-        Text(text).font(.system(size: 12, weight: .semibold)).padding(.top, 4)
+        Text(text).font(.callout.weight(.semibold)).padding(.top, 4)
     }
 
     private func toggle(_ label: String, _ isOn: Binding<Bool>) -> some View {
@@ -81,7 +82,7 @@ struct SettingsView: View {
     @ViewBuilder private func account(_ p: Provider) -> some View {
         let a = accounts[p]
         HStack {
-            Text(p.title).font(.system(size: 12, weight: .medium))
+            Text(p.title).font(.callout.weight(.medium))
             Spacer()
             Circle().fill(a.warning != nil ? Theme.danger : (a.signedIn == true ? Theme.success : Theme.warning))
                 .frame(width: 7, height: 7)

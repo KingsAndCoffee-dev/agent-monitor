@@ -43,10 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let frameName = "AgentMonitorPanel"     // AppKit saves this frame in UserDefaults
     static let showNote = Notification.Name("local.agentmonitor.show")
     private let defaultSize = NSSize(width: 340, height: 360)
-    private let minPanel = NSSize(width: 320, height: 260)
-    private let maxPanel = NSSize(width: 720, height: 900)
     private let simpleWidth: CGFloat = 280
-    private let simpleMin = NSSize(width: 250, height: 80)
     private let detailedSizeKey = "detailedPanelSize"     // restored when Simple view is turned off
     private var panelIsSimple = false                     // the mode the window is sized for
     private var panel: MonitorPanel!
@@ -126,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard simple != panelIsSimple else { return }
         if simple { defaults.set(NSStringFromSize(panel.frame.size), forKey: detailedSizeKey) }
         panelIsSimple = simple
-        panel.minSize = simple ? simpleMin : minPanel
+        panel.minSize = simple ? Theme.simpleMin : Theme.panelMin
         // The height follows the content once SwiftUI has laid it out.
         resizePanel(to: simple ? NSSize(width: simpleWidth, height: panel.frame.height) : detailedSize())
     }
@@ -173,8 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         p.standardWindowButton(.miniaturizeButton)?.isHidden = true
         p.standardWindowButton(.zoomButton)?.isHidden = true
         panelIsSimple = settings.simpleView
-        p.minSize = panelIsSimple ? simpleMin : minPanel
-        p.maxSize = maxPanel
+        p.minSize = panelIsSimple ? Theme.simpleMin : Theme.panelMin
         p.title = "Agent Monitor"
         p.isOpaque = false
         p.backgroundColor = .clear
@@ -228,7 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.titlebarSeparatorStyle = .none
-        window.contentMinSize = NSSize(width: 360, height: 320)
+        window.contentMinSize = Theme.settingsMin
         let host = NSHostingView(rootView: SettingsView(
             settings: settings, accounts: accounts, resetSize: { [weak self] in self?.resetPanelSize() },
             signOutClaude: { [weak self] in self?.confirmClaudeSignOut() }))
@@ -265,11 +261,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let v = NSScreen.screens.first(where: { $0.visibleFrame.intersects(frame) })?.visibleFrame
             ?? NSScreen.main?.visibleFrame
             ?? NSRect(x: 80, y: 80, width: defaultSize.width + 32, height: defaultSize.height + 32)
-        let least = panelIsSimple ? simpleMin : minPanel
-        let maxW = min(maxPanel.width, max(least.width, v.width - 16))
-        let maxH = min(maxPanel.height, max(least.height, v.height - 16))
-        frame.size.width = min(max(frame.size.width, least.width), maxW)
-        frame.size.height = min(max(frame.size.height, least.height), maxH)
+        let least = panelIsSimple ? Theme.simpleMin : Theme.panelMin
+        // Up to the whole visible screen, so a maximized panel keeps its size.
+        frame.size.width = min(max(frame.size.width, least.width), max(least.width, v.width))
+        frame.size.height = min(max(frame.size.height, least.height), max(least.height, v.height))
         if frame.maxX > v.maxX { frame.origin.x = v.maxX - frame.width }
         if frame.maxY > v.maxY { frame.origin.y = v.maxY - frame.height }
         if frame.minX < v.minX { frame.origin.x = v.minX }

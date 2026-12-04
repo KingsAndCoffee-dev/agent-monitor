@@ -44,36 +44,40 @@ struct RootView: View {
                 detailBody
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: minSize.width, maxWidth: .infinity,
+               minHeight: minSize.height, maxHeight: .infinity)
         .background(GlassBackground(cornerRadius: 10))
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .foregroundColor(Theme.text)
-        .font(.system(size: 11).monospacedDigit())
+        .font(.subheadline.monospacedDigit())
         .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
     }
 
+    private var minSize: NSSize { settings.simpleView ? Theme.simpleMin : Theme.panelMin }
+
+    /// The account card beside the run cards when wide, above them when narrow.
     private var detailBody: some View {
         ScrollView {
-            VStack(spacing: 6) {
+            SideBySide(columnWidth: 280) {
                 switch shownTab {
                 case .antigravity:
                     AgyUsageCard(account: accounts[.antigravity], signIn: { accounts.signIn(.antigravity) })
-                    AgyView(store: store)
+                    VStack(spacing: 6) { AgyView(store: store) }
                 case .claude:
                     ClaudeAccountCard(account: accounts[.claude], signIn: { accounts.signIn(.claude) })
-                    ClaudeView(store: store)
+                    VStack(spacing: 6) { ClaudeView(store: store) }
                 }
             }
             .padding(8)
         }
     }
 
-    /// Every visible agent, stacked.
+    /// Every visible agent, side by side when wide, else stacked.
     private var simpleBody: some View {
         GeometryReader { viewport in
             ScrollView {
-                VStack(spacing: 6) {
+                SideBySide(columnWidth: 250) {
                     ForEach(visibleTabs, id: \.self) { t in
                         let provider: Provider = t == .claude ? .claude : .antigravity
                         let agy = store.agy, claude = store.claude
@@ -101,7 +105,7 @@ struct RootView: View {
         HStack(spacing: 8) {
             Circle().fill(Theme.color(store.overall)).frame(width: 8, height: 8)
                 .accessibilityLabel("Overall status: \(store.overall.rawValue)")
-            Text("Agent Monitor").font(.system(size: 12, weight: .semibold))
+            Text("Agent Monitor").font(.callout.weight(.semibold))
             Spacer()
             iconButton(settings.simpleView ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
                        settings.simpleView ? "Detailed view" : "Simple view",
@@ -118,7 +122,7 @@ struct RootView: View {
 
     private func iconButton(_ symbol: String, _ label: String, color: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundColor(color)
+            Image(systemName: symbol).font(.subheadline.weight(.semibold)).foregroundColor(color)
                 .frame(width: 22, height: 22).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -133,7 +137,7 @@ struct RootView: View {
                 Button { tab = t } label: {
                     HStack(spacing: 6) {
                         Circle().fill(Theme.color(status)).frame(width: 6, height: 6)
-                        Text(t.rawValue).font(.system(size: 12, weight: .medium))
+                        Text(t.rawValue).font(.callout.weight(.medium))
                     }
                     .foregroundColor(shownTab == t ? Theme.text : Theme.muted)
                     .frame(maxWidth: .infinity).frame(height: 26)
@@ -301,7 +305,7 @@ struct SimpleAgentCard: View {
     var body: some View {
         Card {
             HStack(spacing: 6) {
-                Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                Text(title).font(.callout.weight(.medium)).lineLimit(1)
                 if let warning = account.warning {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
                         .help(warning).accessibilityLabel("Warning: \(warning)")
@@ -320,7 +324,7 @@ struct SimpleAgentCard: View {
                     Row([limit.group, limit.name].compactMap { $0 }.joined(separator: ", "), limit.percentText)
                     UsageBar(used: limit.usedFraction)
                     Text(limit.reset.map { "Resets \(Fmt.reset($0))" } ?? "Reset time not available")
-                        .foregroundColor(Theme.muted).font(.system(size: 10)).lineLimit(1)
+                        .foregroundColor(Theme.muted).font(.caption).lineLimit(1)
                 }
                 .opacity(account.warning == nil ? 1 : 0.6)
             } else {
@@ -329,12 +333,12 @@ struct SimpleAgentCard: View {
             }
             if account.waiting {
                 Text(provider == .claude ? "Waiting for browser sign-in…" : "Waiting for sign-in in Terminal…")
-                    .foregroundColor(Theme.muted).font(.system(size: 10))
+                    .foregroundColor(Theme.muted).font(.caption)
             }
             // The store publishes only on file changes, so the age ticks by itself.
             TimelineView(.periodic(from: .now, by: 5)) { _ in
                 let line = activity(Date()) ?? RecentActivity.none
-                Text(line).foregroundColor(Theme.muted).font(.system(size: 10))
+                Text(line).foregroundColor(Theme.muted).font(.caption)
                     .lineLimit(1).truncationMode(.tail).help(line)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -354,6 +358,21 @@ struct WarningRow: View {
 }
 
 // MARK: Pieces
+
+/// Equal columns when each can have `columnWidth`, otherwise one stack.
+struct SideBySide<Content: View>: View {
+    let columnWidth: CGFloat
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        // The fixed ideal width keeps long one-line values from deciding the layout.
+        let columns = Group { content }.frame(idealWidth: columnWidth, maxWidth: .infinity)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 6) { columns }
+            VStack(spacing: 6) { columns }
+        }
+    }
+}
 
 struct Row: View {
     let label: String, value: String, color: Color
@@ -379,7 +398,7 @@ struct Pill: View {
     var body: some View {
         HStack(spacing: 5) {
             Circle().fill(Theme.color(status)).frame(width: 7, height: 7)
-            Text(status.rawValue).font(.system(size: 12, weight: .semibold)).foregroundColor(Theme.color(status))
+            Text(status.rawValue).font(.callout.weight(.semibold)).foregroundColor(Theme.color(status))
         }
         .padding(.horizontal, 8).padding(.vertical, 3)
         .frosted(Capsule(), tint: Theme.color(status).opacity(0.16))

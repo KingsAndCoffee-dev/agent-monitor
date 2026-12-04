@@ -12,6 +12,11 @@ enum Theme {
     static let warning = Color(hex: 0xE0B44A)
     static let danger = Color(hex: 0xE0616A)
 
+    // Smallest window sizes. There is no maximum beyond the screen.
+    static let panelMin = NSSize(width: 320, height: 260)
+    static let simpleMin = NSSize(width: 250, height: 80)
+    static let settingsMin = NSSize(width: 360, height: 320)
+
     static func color(_ s: RunStatus) -> Color {
         switch s {
         case .running: return success

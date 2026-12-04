@@ -14,6 +14,7 @@ Build only: `bash build.sh`. Run the self-test: `build-output/AgentMonitor.app/C
 
 - Click the menu-bar icon to show or hide the panel. Right-click it to quit.
 - The gear opens Settings. The pin keeps the panel on top. Drag the header to move it.
+- Drag an edge or corner to resize the panel, up to the full screen. A wide panel puts cards side by side.
 - The button left of the gear switches between detailed and Simple view (see below).
 - Icon color: red = error, yellow = not signed in, green = running, gray = idle or unknown. It follows the local tool status of the visible tabs.
 

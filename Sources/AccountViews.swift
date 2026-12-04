@@ -49,7 +49,7 @@ struct AgyUsageCard: View {
             Row(limit.name, limit.percentText)
             UsageBar(used: limit.usedFraction)
             if let reset = limit.reset {
-                Text("Resets \(Fmt.reset(reset))").foregroundColor(Theme.muted).font(.system(size: 10))
+                Text("Resets \(Fmt.reset(reset))").foregroundColor(Theme.muted).font(.caption)
             }
         }
     }
