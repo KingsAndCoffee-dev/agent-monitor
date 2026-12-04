@@ -262,8 +262,10 @@ enum ProjectMonitor {
         let projectKey: String?
         let projectName: String?
         if a.running || !runNewerThanLog {
-            projectKey = a.log.projectKey ?? a.run?.projectKey
-            projectName = a.log.projectName ?? a.run?.projectName
+            // A result saved before this run began belongs to an earlier one, maybe in another repo.
+            let sameRun = a.run.flatMap { run in a.log.runStart.map { run.modified >= $0 } } ?? false
+            projectKey = a.log.projectKey ?? (sameRun ? a.run?.projectKey : nil)
+            projectName = a.log.projectName ?? (sameRun ? a.run?.projectName : nil)
         } else {
             projectKey = a.run?.projectKey ?? a.log.projectKey
             projectName = a.run?.projectName ?? a.log.projectName
@@ -287,7 +289,8 @@ enum ProjectMonitor {
         let lastActivity = isActive ? logDate : (a.run?.modified ?? a.logModified)
         let installAt = a.log.installAt ?? logDate
         let hasRecentInstall = a.log.installTool != nil
-            && (isActive || (installAt.map { now.timeIntervalSince($0) <= duplicateInstallWindow } ?? false))
+            && ((isActive && a.log.installing)
+                || (installAt.map { now.timeIntervalSince($0) <= duplicateInstallWindow } ?? false))
 
         let taskLine: String
         if isStuckNoProgress {
@@ -335,7 +338,7 @@ enum ProjectMonitor {
             var isStuckNoProgress = false
             var stuckDuration: TimeInterval = 0
             let progressGap = now.timeIntervalSince(progressDate)
-            if isRunning && progressGap >= stuckThreshold {
+            if isRunning && !s.turnEnded && progressGap >= stuckThreshold {
                 isStuckNoProgress = true
                 stuckDuration = progressGap
             } else if s.pendingToolUse && progressGap >= stuckThreshold && progressGap <= unendedStuckCutoff {
@@ -347,7 +350,7 @@ enum ProjectMonitor {
             let repeating = isActive ? s.repeatingAction : nil
             let installAt = s.installAt ?? activityDate
             let hasRecentInstall = s.installTool != nil
-                && (isActive || now.timeIntervalSince(installAt) <= duplicateInstallWindow)
+                && ((isActive && s.installing) || now.timeIntervalSince(installAt) <= duplicateInstallWindow)
 
             let taskLine: String
             if isStuckNoProgress {

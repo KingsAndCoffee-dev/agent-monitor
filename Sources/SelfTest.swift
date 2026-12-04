@@ -484,5 +484,66 @@ enum SelfTest {
               && hiddenAgySnap.inProgress.count == 1
               && hiddenAgySnap.inProgress[0].tasks.count == 1
               && hiddenAgySnap.warnings.isEmpty)
+
+        // COD-18 review regressions.
+        let oldInstalls = ClaudeFiles(transcripts: ["i1", "i2"].map {
+            Transcript(id: $0, modified: before(5), lastProgress: before(5), projectKey: repoKey,
+                       installTool: "npm", installAt: before(3600))
+        }, running: true)
+        check("old finished installs are not duplicates",
+              !ProjectMonitor.analyze(agy: AgyFiles(), claude: oldInstalls, now: now)
+                .warnings.contains(where: { $0.kind == .duplicateInstall }))
+
+        let toolUse = { (name: String, input: String) in
+            #"{"type":"assistant","message":{"content":[{"type":"tool_use","name":""# + name
+                + #"","input":"# + input + "}]}}"
+        }
+        let repeats = { (lines: [String]) in
+            Parse.transcript(lines.joined(separator: "\n"), truncated: false).repeatingAction
+        }
+        let edits = (1...4).map { toolUse("Edit", #"{"file_path":"/a","new_string":"\#($0)"}"#) }
+        let searches = (1...4).map { toolUse("WebSearch", #"{"query":"q\#($0)"}"#) }
+        check("different edits or searches are not a loop; identical ones are",
+              repeats(edits) == nil && repeats(searches) == nil
+              && repeats(Array(repeating: edits[0], count: 4)) == "Editing files")
+
+        let done = Parse.transcript(
+            #"{"type":"assistant","message":{"stop_reason":"end_turn","content":[]}}"#, truncated: false)
+        let finishedTouched = ClaudeFiles(transcripts: [
+            Transcript(id: "d1", modified: before(10), lastProgress: before(3600), turnEnded: done.turnEnded)
+        ], running: true)
+        check("finished turn is never stuck",
+              done.turnEnded
+              && ProjectMonitor.analyze(agy: AgyFiles(), claude: finishedTouched, now: now).warnings.isEmpty)
+
+        let pingLog = Parse.agyLog("I1203 13:00:00.000000 500 s.go:1] start\n"
+            + "I1203 13:05:00.000000 500 s.go:2] running command: mapping files", truncated: false, now: now)
+        let realPing = Parse.agyLog("I1203 13:00:00.000000 500 s.go:1] start\n"
+            + "I1203 13:05:00.000000 500 s.go:2] ping ok", truncated: false, now: now)
+        check("only the word ping is a heartbeat",
+              pingLog.currentAction != nil && pingLog.lastProgress == pingLog.lastActivity
+              && realPing.lastProgress != realPing.lastActivity)
+
+        check("multi-line install detected",
+              Parse.classifyCommand("cd /repo\nnpm install").installTool == "npm")
+        check("yarn --version is not an install",
+              Parse.classifyCommand("yarn --version").installTool == nil
+              && Parse.classifyCommand("yarn").installTool == "yarn")
+
+        let staleRunAgy = AgyFiles(
+            run: AgyRun(isError: false, modified: before(3600), projectKey: repoKey),
+            log: AgyLog(runStart: before(30), lastProgress: before(5)),
+            logModified: before(5), running: true)
+        check("earlier run's repo is not borrowed",
+              !ProjectMonitor.analyze(agy: staleRunAgy, claude: claudeActiveRepo, now: now)
+                .warnings.contains(where: { $0.kind == .duplicateRepo }))
+
+        check("underscore and space paths match their Claude folder",
+              Parse.projectFromPath("/Users/alice/Code/my_app 2")?.key
+              == Parse.projectFromClaudeFolder("-Users-alice-Code-my-app-2", home: "/Users/alice")?.key)
+
+        check("inactive daemon is not shown as active",
+              !DaemonStatusBar.isHealthy("inactive") && !DaemonStatusBar.isHealthy("not running")
+              && DaemonStatusBar.isHealthy("active") && DaemonStatusBar.isHealthy("running"))
     }
 }

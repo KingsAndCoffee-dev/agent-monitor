@@ -44,6 +44,7 @@ struct AgyLog: Equatable {
     var repeatingAction: String?
     var installTool: String?
     var installAt: Date?
+    var installing = false      // the install is still the latest step
 }
 
 struct ClaudeRun: Equatable {
@@ -77,6 +78,8 @@ struct Transcript: Equatable {
     var repeatingAction: String?
     var installTool: String?
     var installAt: Date?
+    var installing = false      // no tool result yet for the install
+    var turnEnded = false       // the reply finished; nothing is owed
 }
 
 /// Only these three fields are ever decoded from `claude auth status`.
@@ -126,10 +129,13 @@ enum Parse {
         guard !clean.isEmpty, clean != "/" else { return nil }
         let last = (clean as NSString).lastPathComponent
         guard !last.isEmpty, last != "/" else { return nil }
-        let key = clean.lowercased()
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ".", with: "-")
+        let key = claudeEncoded(clean).lowercased()
         return (key, oneLine(last, max: 40))
+    }
+
+    /// Claude Code names project folders by turning every other character into "-".
+    private static func claudeEncoded(_ s: String) -> String {
+        String(s.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
     }
 
     /// Derives a grouping key and short display name from a ~/.claude/projects folder name
@@ -137,12 +143,10 @@ enum Parse {
     static func projectFromClaudeFolder(_ folder: String, home: String = NSHomeDirectory()) -> (key: String, name: String)? {
         let trimmed = folder.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != ".", trimmed != ".." else { return nil }
-        let key = trimmed.lowercased().replacingOccurrences(of: ".", with: "-")
+        let key = claudeEncoded(trimmed).lowercased()
 
         var rest = trimmed
-        let encodedHome = home
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ".", with: "-")
+        let encodedHome = claudeEncoded(home)
         var matchedHome = false
         if !encodedHome.isEmpty && rest.hasPrefix(encodedHome) {
             rest = String(rest.dropFirst(encodedHome.count))
@@ -186,7 +190,7 @@ enum Parse {
     static func classifyCommand(_ raw: String) -> (label: String, installTool: String?, signature: UInt64) {
         let collapsed = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let sig = fnv1a64(collapsed.lowercased())
-        let segments = collapsed.components(separatedBy: CharacterSet(charactersIn: ";&|"))
+        let segments = raw.components(separatedBy: CharacterSet(charactersIn: ";&|\n\r"))
         var bestLabel: String?
         var bestInstall: String?
 
@@ -245,7 +249,8 @@ enum Parse {
                 return ("pnpm", "Installing pnpm packages")
             }
         case "yarn":
-            if sub == nil || ["install", "add", "upgrade"].contains(sub ?? "") {
+            let bare = sub == nil && !args.contains { ["-v", "--version", "-h", "--help"].contains($0) }
+            if bare || ["install", "add", "upgrade"].contains(sub ?? "") {
                 return ("yarn", "Installing yarn packages")
             }
         case "bun":
@@ -439,12 +444,14 @@ enum Parse {
             let body = glogMessageBody(line)
             let lowerBody = body.lowercased()
             let isHeartbeat = lowerBody.contains("heartbeat") || lowerBody.contains("keepalive")
-                || lowerBody.contains("healthcheck") || lowerBody.contains("ping")
+                || lowerBody.contains("healthcheck")
+                || lowerBody.range(of: #"\bping\b"#, options: .regularExpression) != nil
 
             if !isHeartbeat {
                 if let d = lineDate { log.lastProgress = d }
                 if let step = classifyAgyLogStep(body: body, lowerBody: lowerBody) {
                     log.currentAction = step.label
+                    log.installing = step.installTool != nil
                     if let tool = step.installTool {
                         log.installTool = tool
                         log.installAt = lineDate ?? log.lastActivity
@@ -564,6 +571,34 @@ enum Parse {
             projectName: project?.name)
     }
 
+    /// Any tool input, so that only identical calls hash alike. Never stored.
+    private enum JSONValue: Decodable {
+        case string(String), number(Double), bool(Bool), array([JSONValue]), object([String: JSONValue]), null
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.singleValueContainer()
+            if c.decodeNil() { self = .null }
+            else if let v = try? c.decode(Bool.self) { self = .bool(v) }
+            else if let v = try? c.decode(Double.self) { self = .number(v) }
+            else if let v = try? c.decode(String.self) { self = .string(v) }
+            else if let v = try? c.decode([JSONValue].self) { self = .array(v) }
+            else { self = .object(try c.decode([String: JSONValue].self)) }
+        }
+
+        /// Stable text form: object keys are sorted.
+        var canonical: String {
+            switch self {
+            case .string(let v): return "s\(v.utf8.count):\(v)"
+            case .number(let v): return "n\(v)"
+            case .bool(let v): return "b\(v)"
+            case .array(let v): return "[" + v.map(\.canonical).joined(separator: ",") + "]"
+            case .object(let v):
+                return "{" + v.keys.sorted().map { $0 + "=" + (v[$0]?.canonical ?? "") }.joined(separator: ",") + "}"
+            case .null: return "z"
+            }
+        }
+    }
+
     /// Metadata-only shape: prompt/reply text has no field here, so it is never kept.
     /// Tool inputs are inspected only in memory to classify safe action labels and loop hashes.
     private struct TranscriptLine: Decodable {
@@ -573,16 +608,10 @@ enum Parse {
             var cache_read_input_tokens: Int?
             var cache_creation_input_tokens: Int?
         }
-        struct ToolInput: Decodable {
-            var command: String?
-            var file_path: String?
-            var path: String?
-            var pattern: String?
-        }
         struct ContentBlock: Decodable {
             var type: String?
             var name: String?
-            var input: ToolInput?
+            var input: JSONValue?
         }
         enum ContentField: Decodable {
             case blocks([ContentBlock])
@@ -634,6 +663,8 @@ enum Parse {
 
             if l.type == "user" {
                 t.pendingToolUse = false
+                t.installing = false
+                t.turnEnded = false
                 if let d = lineDate { t.lastProgress = d }
                 continue
             }
@@ -659,6 +690,7 @@ enum Parse {
                     if let tool = action.installTool {
                         t.installTool = tool
                         t.installAt = lineDate ?? t.lastActivity
+                        t.installing = true
                     }
                     recentActions.append((action.signature, action.label))
                     if recentActions.count > 12 { recentActions.removeFirst(recentActions.count - 12) }
@@ -670,20 +702,21 @@ enum Parse {
                 t.pendingToolUse = false
                 t.currentAction = nil
             }
+            t.turnEnded = !sawToolUse && m.stop_reason == "end_turn"
         }
         t.repeatingAction = detectRepeatingAction(in: recentActions)
         return t
     }
 
     private static func classifyToolUse(
-        name: String, input: TranscriptLine.ToolInput?
+        name: String, input: JSONValue?
     ) -> (label: String, installTool: String?, signature: UInt64) {
         let lower = name.lowercased()
-        if lower == "bash", let cmd = input?.command, !cmd.isEmpty {
+        if lower == "bash", case .object(let fields)? = input,
+           case .string(let cmd)? = fields["command"], !cmd.isEmpty {
             return classifyCommand(cmd)
         }
-        let target = input?.file_path ?? input?.path ?? input?.pattern ?? ""
-        let sig = fnv1a64(lower + ":" + target.lowercased())
+        let sig = fnv1a64(lower + ":" + (input?.canonical ?? ""))
         let label: String
         switch lower {
         case "read": label = "Reading files"

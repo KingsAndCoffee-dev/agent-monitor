@@ -664,9 +664,16 @@ struct DaemonStatusBar: View {
     @ObservedObject var store: Store
     let showLogUpdated: Bool
 
+    /// "inactive" and "not running" contain the healthy words, so rule them out first.
+    static func isHealthy(_ state: String) -> Bool {
+        let s = state.lowercased()
+        if s.contains("inactive") || s.contains("not ") { return false }
+        return s.contains("active") || s.contains("running")
+    }
+
     private var stateColor: Color {
         let s = store.commands.daemonState.lowercased()
-        if s.contains("active") || (s.contains("running") && !s.contains("not running")) {
+        if Self.isHealthy(s) {
             return Theme.success
         }
         if s.contains("checking") || s == notAvailable.lowercased() {
