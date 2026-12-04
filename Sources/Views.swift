@@ -707,13 +707,6 @@ struct DaemonStatusBar: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .layoutPriority(2)
-                if let line = maskedLog, !line.isEmpty {
-                    Text("· \(line)")
-                        .foregroundColor(Theme.muted)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .layoutPriority(0)
-                }
                 Spacer(minLength: 4)
                 if showLogUpdated, let updatedText {
                     Text("Log \(updatedText)")
