@@ -4,6 +4,14 @@ import SwiftUI
 struct PanelActions {
     var close: () -> Void
     var openSettings: () -> Void
+    /// Simple view: how many points taller (or shorter) the panel needs to be.
+    var fitHeight: (CGFloat) -> Void
+}
+
+/// Content height minus visible height in Simple view.
+private struct OverflowKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value += nextValue() }
 }
 
 enum MonitorTab: String, CaseIterable {
@@ -29,21 +37,11 @@ struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            tabBar
-            ScrollView {
-                VStack(spacing: 6) {
-                    switch shownTab {
-                    case .antigravity:
-                        WebUsageCard(provider: .antigravity, account: accounts[.antigravity],
-                                     openSettings: actions.openSettings)
-                        AgyView(store: store)
-                    case .claude:
-                        WebUsageCard(provider: .claude, account: accounts[.claude],
-                                     openSettings: actions.openSettings)
-                        ClaudeView(store: store)
-                    }
-                }
-                .padding(8)
+            if settings.simpleView {
+                simpleBody
+            } else {
+                tabBar
+                detailBody
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -55,12 +53,55 @@ struct RootView: View {
         .preferredColorScheme(.dark)
     }
 
+    private var detailBody: some View {
+        ScrollView {
+            VStack(spacing: 6) {
+                switch shownTab {
+                case .antigravity:
+                    WebUsageCard(provider: .antigravity, account: accounts[.antigravity],
+                                 openSettings: actions.openSettings)
+                    AgyView(store: store)
+                case .claude:
+                    WebUsageCard(provider: .claude, account: accounts[.claude],
+                                 openSettings: actions.openSettings)
+                    ClaudeView(store: store)
+                }
+            }
+            .padding(8)
+        }
+    }
+
+    /// Every visible agent, stacked.
+    private var simpleBody: some View {
+        GeometryReader { viewport in
+            ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(visibleTabs, id: \.self) { t in
+                        SimpleAgentCard(title: t.rawValue,
+                                        status: t == .claude ? store.claudeStatus : store.agyStatus,
+                                        account: accounts[t == .claude ? .claude : .antigravity],
+                                        openSettings: actions.openSettings)
+                    }
+                }
+                .padding(8)
+                .background(GeometryReader { content in
+                    Color.clear.preference(key: OverflowKey.self,
+                                           value: (content.size.height - viewport.size.height).rounded(.up))
+                })
+            }
+        }
+        .onPreferenceChange(OverflowKey.self) { actions.fitHeight($0) }
+    }
+
     private var header: some View {
         HStack(spacing: 8) {
             Circle().fill(Theme.color(store.overall)).frame(width: 8, height: 8)
                 .accessibilityLabel("Overall status: \(store.overall.rawValue)")
             Text("Agent Monitor").font(.system(size: 12, weight: .semibold))
             Spacer()
+            iconButton(settings.simpleView ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
+                       settings.simpleView ? "Detailed view" : "Simple view",
+                       color: settings.simpleView ? Theme.accent : Theme.muted) { settings.simpleView.toggle() }
             iconButton("gearshape", "Settings", color: Theme.muted) { actions.openSettings() }
             iconButton(settings.pinned ? "pin.fill" : "pin", settings.pinned ? "Stop keeping on top" : "Keep on top",
                        color: settings.pinned ? Theme.accent : Theme.muted) { settings.pinned.toggle() }
@@ -276,21 +317,68 @@ struct WebUsageCard: View {
     }
 
     private func limitRow(_ limit: UsageLimit) -> some View {
-        let used = limit.usedFraction
-        let color = used >= 0.9 ? Theme.danger : (used >= 0.7 ? Theme.warning : Theme.accent)
-        return VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 2) {
             Row(limit.name, limit.percentText)
-            // The bar always shows how much has been used.
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.highlight)
-                    Capsule().fill(color).frame(width: max(0, g.size.width * used))
-                }
-            }
-            .frame(height: 3)
-            .accessibilityHidden(true)
+            UsageBar(used: limit.usedFraction)
             if let reset = limit.reset {
                 Text("Resets \(reset)").foregroundColor(Theme.muted).font(.system(size: 10))
+            }
+        }
+    }
+}
+
+/// The bar always shows how much has been used.
+struct UsageBar: View {
+    let used: Double
+
+    var body: some View {
+        let color = used >= 0.9 ? Theme.danger : (used >= 0.7 ? Theme.warning : Theme.accent)
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.highlight)
+                Capsule().fill(color).frame(width: max(0, g.size.width * used))
+            }
+        }
+        .frame(height: 3)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: Simple view
+
+struct SimpleAgentCard: View {
+    let title: String
+    let status: RunStatus
+    let account: WebAccount
+    let openSettings: () -> Void
+
+    var body: some View {
+        Card {
+            HStack(spacing: 6) {
+                Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                if let warning = account.warning {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
+                        .help(warning).accessibilityLabel("Warning: \(warning)")
+                }
+                Spacer(minLength: 4)
+                Pill(status: status).fixedSize()
+            }
+            if !account.signedIn {
+                Button(action: openSettings) {
+                    Text("Sign in").foregroundColor(Theme.accent).underline()
+                }
+                .buttonStyle(.plain)
+            } else if let limit = account.usage?.headline {
+                VStack(alignment: .leading, spacing: 2) {
+                    Row([limit.group, limit.name].compactMap { $0 }.joined(separator: ", "), limit.percentText)
+                    UsageBar(used: limit.usedFraction)
+                    Text(limit.reset.map { "Resets \($0)" } ?? "Reset time not available")
+                        .foregroundColor(Theme.muted).font(.system(size: 10)).lineLimit(1)
+                }
+                .opacity(account.warning == nil ? 1 : 0.6)
+            } else {
+                Text(account.warning == nil && account.usage == nil ? "Loading…" : "No usage data")
+                    .foregroundColor(Theme.muted)
             }
         }
     }

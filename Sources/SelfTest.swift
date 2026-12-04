@@ -1,6 +1,9 @@
 import Foundation
+import JavaScriptCore
+import WebKit
 
 /// `AgentMonitor --selftest`: runs the parsers on built-in samples, no window.
+@MainActor
 enum SelfTest {
     static func run() -> Bool {
         var ok = true
@@ -73,6 +76,11 @@ enum SelfTest {
         urlTests(check)
         errorLogTests(check)
         loginItemTest(check)
+        simpleViewTest(check)
+        autofillHostTest(check)
+        keychainTest(check)
+        oneTapTests(check)
+        scriptSyntaxTest(check)
         return ok
     }
 
@@ -207,6 +215,99 @@ enum SelfTest {
               && FileManager.default.fileExists(atPath: dir.appendingPathComponent("errors.log.1").path))
         log.clear()
         check("log cleared", log.lastLine() == nil && text().hasPrefix("#"))
+    }
+
+    private static func simpleViewTest(_ check: (String, Bool) -> Void) {
+        func limit(_ name: String, _ percent: Double, remaining: Bool = false) -> UsageLimit {
+            UsageLimit(name: name, percent: percent, isRemaining: remaining)
+        }
+        func pick(_ limits: [UsageLimit]) -> UsageLimit? { WebUsage(limits: limits).headline }
+        check("simple view shows the session limit",
+              pick([limit("Current session", 5), limit("Weekly, all models", 60)])?.name == "Current session")
+        check("simple view shows a used-up limit",
+              pick([limit("Current session", 5), limit("Weekly, all models", 100)])?.name == "Weekly, all models")
+        check("simple view picks the fullest 5h limit",
+              pick([limit("5h limit", 90, remaining: true), limit("5h limit", 20, remaining: true),
+                    limit("Weekly limit", 5, remaining: true)])?.percent == 20)
+        check("simple view without limits", pick([]) == nil)
+    }
+
+    private static func autofillHostTest(_ check: (String, Bool) -> Void) {
+        func allows(_ host: String, _ scheme: String = "https", _ port: Int = 0) -> Bool {
+            LoginAutofill.allows(scheme: scheme, host: host, port: port)
+        }
+        check("autofill allowed hosts", allows("claude.ai") && allows("accounts.google.com") && allows("google.com"))
+        check("autofill refuses other hosts", !allows("claude.ai.example.com") && !allows("evil.google.com")
+              && !allows("example.com") && !allows("") && !allows("claude.ai", "http")
+              && !allows("claude.ai", "https", 8443))
+    }
+
+    /// Touches only a made-up server, and removes the item whatever happens.
+    private static func keychainTest(_ check: (String, Bool) -> Void) {
+        let server = "agentmonitor.selftest.invalid", account = "selftest@example.com"
+        let password = "selftest-password"
+        KeychainLogin.delete(server: server, account: account)    // left by an interrupted run
+        defer {
+            KeychainLogin.delete(server: server, account: account)
+            check("keychain test item removed", KeychainLogin.accounts(server: server).isEmpty)
+        }
+        check("keychain save", KeychainLogin.save(server: server, account: account, password: password) == errSecSuccess)
+        check("keychain round-trip", KeychainLogin.load(server: server, account: account) == password)
+        check("keychain lists the account", KeychainLogin.accounts(server: server) == [account])
+        check("keychain update", KeychainLogin.save(server: server, account: account,
+                                                    password: password + "-2") == errSecSuccess
+              && KeychainLogin.load(server: server, account: account) == password + "-2")
+        check("keychain unknown server", KeychainLogin.load(server: "unknown." + server, account: account) == nil
+              && KeychainLogin.accounts(server: "unknown." + server).isEmpty)
+        check("keychain delete", KeychainLogin.delete(server: server, account: account) == errSecSuccess
+              && KeychainLogin.load(server: server, account: account) == nil)
+    }
+
+    private static func oneTapTests(_ check: (String, Bool) -> Void) {
+        func blocked(_ s: String) -> Bool { OneTapBlock.blocks(URL(string: s)!) }
+        check("one tap prompt frames blocked", [
+            "https://accounts.google.com/gsi/iframe/select?client_id=x",
+            "https://accounts.google.com/gsi/iframe?client_id=x",
+            "https://accounts.google.com/gsi/iframe",
+            "https://smartlock.google.com/iframe/select",
+        ].allSatisfy(blocked))
+        check("google button and sign-in pages allowed", ![
+            "https://accounts.google.com/gsi/client",
+            "https://accounts.google.com/gsi/button?type=standard",
+            "https://accounts.google.com/gsi/select?client_id=x",
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id=x",
+            "https://accounts.google.com/ServiceLogin?continue=x",
+            "https://accounts.google.com/AccountChooser",
+            "https://accounts.google.com/v3/signin/identifier",
+            "https://claude.ai/login?next=https://accounts.google.com/gsi/iframe/",
+        ].contains(where: blocked))
+        compileRuleList(check)
+    }
+
+    /// Needs no window. Uses a throwaway store.
+    private static func compileRuleList(_ check: (String, Bool) -> Void) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("am-rules-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var result: Bool?
+        WKContentRuleListStore(url: dir)?.compileContentRuleList(
+            forIdentifier: OneTapBlock.ruleListID,
+            encodedContentRuleList: OneTapBlock.ruleListJSON) { list, _ in result = list != nil }
+        let deadline = Date().addingTimeInterval(10)
+        while result == nil && Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+        check("one tap rule list compiles", result == true)
+    }
+
+    /// A syntax error in an injected script would otherwise fail silently.
+    /// `new Function` parses the source without running it.
+    private static func scriptSyntaxTest(_ check: (String, Bool) -> Void) {
+        for (name, source) in [("login", LoginAutofill.script), ("one tap", OneTapBlock.script)] {
+            let context = JSContext()!
+            context.setObject(source, forKeyedSubscript: "source" as NSString)
+            context.evaluateScript("new Function(source)")
+            check("\(name) page script parses", context.exception == nil)
+        }
     }
 
     private static func loginItemTest(_ check: (String, Bool) -> Void) {

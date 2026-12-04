@@ -23,6 +23,15 @@ struct WebUsage: Equatable {
     var spend: String?          // extra usage or money spent
     var credits: String?        // AI credit balance
     var model: String?
+
+    /// The one limit Simple view shows: a used-up one if there is any, else the
+    /// fullest short window (session or 5h), else the fullest of all.
+    var headline: UsageLimit? {
+        func fullest(_ list: [UsageLimit]) -> UsageLimit? { list.max { $0.usedFraction < $1.usedFraction } }
+        return fullest(limits.filter { $0.usedFraction >= 1 })
+            ?? fullest(limits.filter { $0.name == "Current session" || $0.name == "5h limit" })
+            ?? fullest(limits)
+    }
 }
 
 enum WebParse: Equatable {

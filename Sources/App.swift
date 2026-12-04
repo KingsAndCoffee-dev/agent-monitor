@@ -45,10 +45,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let defaultSize = NSSize(width: 340, height: 360)
     private let minPanel = NSSize(width: 320, height: 260)
     private let maxPanel = NSSize(width: 720, height: 900)
+    private let simpleWidth: CGFloat = 280
+    private let simpleMin = NSSize(width: 250, height: 80)
+    private let detailedSizeKey = "detailedPanelSize"     // restored when Simple view is turned off
+    private var panelIsSimple = false                     // the mode the window is sized for
     private var panel: MonitorPanel!
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
     private var shownStatus: RunStatus?
+    private var shownToolTip: String?
     private var subscriptions: Set<AnyCancellable> = []
 
     override init() {
@@ -102,6 +107,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.accounts.refreshMissing()
             }
             .store(in: &subscriptions)
+        settings.$simpleView.removeDuplicates().receive(on: DispatchQueue.main)
+            .sink { [weak self] simple in
+                self?.applyViewMode(simple)
+                self?.updateIcon()
+            }
+            .store(in: &subscriptions)
+    }
+
+    // MARK: Simple view
+
+    private func applyViewMode(_ simple: Bool) {
+        guard simple != panelIsSimple else { return }
+        if simple { defaults.set(NSStringFromSize(panel.frame.size), forKey: detailedSizeKey) }
+        panelIsSimple = simple
+        panel.minSize = simple ? simpleMin : minPanel
+        // The height follows the content once SwiftUI has laid it out.
+        resizePanel(to: simple ? NSSize(width: simpleWidth, height: panel.frame.height) : detailedSize())
+    }
+
+    private func detailedSize() -> NSSize {
+        let saved = defaults.string(forKey: detailedSizeKey).map { NSSizeFromString($0) } ?? .zero
+        return saved.width > 0 && saved.height > 0 ? saved : defaultSize
+    }
+
+    private func fitSimpleHeight(by overflow: CGFloat) {
+        // Not during SwiftUI's layout pass, which would re-enter it.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.panelIsSimple, abs(overflow) >= 1 else { return }
+            self.resizePanel(to: NSSize(width: self.panel.frame.width,
+                                        height: self.panel.frame.height + overflow))
+        }
+    }
+
+    /// Keeps the top-left corner where it is.
+    private func resizePanel(to size: NSSize) {
+        let old = panel.frame
+        let next = NSRect(x: old.minX, y: old.maxY - size.height, width: size.width, height: size.height)
+        panel.setFrame(clamp(next), display: true)
+        panel.saveFrame(usingName: frameName)
     }
 
     /// Opening the app again (Finder, Spotlight, Dock) shows the panel.
@@ -123,7 +167,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         p.standardWindowButton(.closeButton)?.isHidden = true
         p.standardWindowButton(.miniaturizeButton)?.isHidden = true
         p.standardWindowButton(.zoomButton)?.isHidden = true
-        p.minSize = minPanel
+        panelIsSimple = settings.simpleView
+        p.minSize = panelIsSimple ? simpleMin : minPanel
         p.maxSize = maxPanel
         p.title = "Agent Monitor"
         p.isOpaque = false
@@ -138,7 +183,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let actions = PanelActions(
             close: { [weak self] in self?.setPanel(visible: false) },
-            openSettings: { [weak self] in self?.openSettings() })
+            openSettings: { [weak self] in self?.openSettings() },
+            fitHeight: { [weak self] overflow in self?.fitSimpleHeight(by: overflow) })
         // Restore the frame before SwiftUI is attached. Assigning an NSHostingView
         // as the content view and then calling setFrame/setContentSize during its
         // first layout is what logged layoutSubtreeIfNeeded recursion.
@@ -188,11 +234,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Restores the default size, keeping the top-left corner where it is.
     private func resetPanelSize() {
-        let old = panel.frame
-        let next = NSRect(x: old.minX, y: old.maxY - defaultSize.height,
-                          width: defaultSize.width, height: defaultSize.height)
-        panel.setFrame(clamp(next), display: true)
-        panel.saveFrame(usingName: frameName)
+        defaults.removeObject(forKey: detailedSizeKey)
+        resizePanel(to: panelIsSimple ? NSSize(width: simpleWidth, height: panel.frame.height) : defaultSize)
     }
 
     /// Keep the panel on a connected display. A saved frame can land on a
@@ -202,10 +245,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let v = NSScreen.screens.first(where: { $0.visibleFrame.intersects(frame) })?.visibleFrame
             ?? NSScreen.main?.visibleFrame
             ?? NSRect(x: 80, y: 80, width: defaultSize.width + 32, height: defaultSize.height + 32)
-        let maxW = min(maxPanel.width, max(minPanel.width, v.width - 16))
-        let maxH = min(maxPanel.height, max(minPanel.height, v.height - 16))
-        frame.size.width = min(max(frame.size.width, minPanel.width), maxW)
-        frame.size.height = min(max(frame.size.height, minPanel.height), maxH)
+        let least = panelIsSimple ? simpleMin : minPanel
+        let maxW = min(maxPanel.width, max(least.width, v.width - 16))
+        let maxH = min(maxPanel.height, max(least.height, v.height - 16))
+        frame.size.width = min(max(frame.size.width, least.width), maxW)
+        frame.size.height = min(max(frame.size.height, least.height), maxH)
         if frame.maxX > v.maxX { frame.origin.x = v.maxX - frame.width }
         if frame.maxY > v.maxY { frame.origin.y = v.maxY - frame.height }
         if frame.minX < v.minX { frame.origin.x = v.minX }
@@ -238,7 +282,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateIcon() {
         let status = store.overall
-        guard status != shownStatus, let button = statusItem.button else { return }
+        guard let button = statusItem?.button else { return }
+        var lines = ["Agent Monitor: \(status.rawValue)" + (settings.simpleView ? " (Simple view)" : "")]
+        if settings.showAntigravity { lines.append("Antigravity: \(store.agyStatus.rawValue)") }
+        if settings.showClaude { lines.append("Claude Code: \(store.claudeStatus.rawValue)") }
+        let toolTip = lines.joined(separator: "\n")
+        if toolTip != shownToolTip {
+            shownToolTip = toolTip
+            button.toolTip = toolTip
+        }
+        guard status != shownStatus else { return }
         shownStatus = status
         let text = "Agent Monitor: \(status.rawValue)"
         let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
@@ -247,7 +300,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .withSymbolConfiguration(config)
         image?.isTemplate = false
         button.image = image
-        button.toolTip = text
     }
 
     @objc private func clicked() {

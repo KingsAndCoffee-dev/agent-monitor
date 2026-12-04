@@ -10,12 +10,15 @@ final class AppSettings: ObservableObject {
     @Published var showClaude: Bool { didSet { defaults.set(showClaude, forKey: "showClaude") } }
     /// The one state behind both the push pin and "Always on top".
     @Published var pinned: Bool { didSet { defaults.set(pinned, forKey: "pinned") } }
+    /// Compact panel: status, usage bar and reset time only.
+    @Published var simpleView: Bool { didSet { defaults.set(simpleView, forKey: "simpleView") } }
     /// Mirrors whether the LaunchAgent file exists; change it with `setLaunchAtLogin`.
     @Published private(set) var launchAtLogin = LaunchAgent.isEnabled
 
     init() {
         defaults.register(defaults: ["refreshSeconds": 5, "showAntigravity": true,
-                                     "showClaude": true, "pinned": true])
+                                     "showClaude": true, "pinned": true,
+                                     "simpleView": false])
         let saved = defaults.integer(forKey: "refreshSeconds")
         refreshSeconds = Self.intervals.contains(saved) ? saved : 5
         let agy = defaults.bool(forKey: "showAntigravity")
@@ -23,6 +26,7 @@ final class AppSettings: ObservableObject {
         showAntigravity = agy || !claude
         showClaude = claude || !agy
         pinned = defaults.bool(forKey: "pinned")
+        simpleView = defaults.bool(forKey: "simpleView")
     }
 
     func syncLaunchAtLogin() { launchAtLogin = LaunchAgent.isEnabled }

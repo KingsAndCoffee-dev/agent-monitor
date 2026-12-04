@@ -72,6 +72,7 @@ struct SettingsView: View {
             WarningRow(message: "Login starts ~/Applications/AgentMonitor.app, which is not installed.")
         }
         toggle("Always on top (pinned)", $settings.pinned)
+        toggle("Simple view", $settings.simpleView)
         Button("Reset window size", action: resetSize)
     }
 

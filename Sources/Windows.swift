@@ -67,7 +67,8 @@ final class Windows: NSObject {
 }
 
 /// One provider's sign-in page in its own window, plus any popups it opens.
-/// The app only looks at the address to see when sign-in has finished.
+/// The app looks at the address to see when sign-in has finished. Login forms are
+/// handled only by `LoginAutofill`, and credentials are never logged.
 @MainActor
 final class SignInController: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
     var onSignedIn: () -> Void = {}
@@ -79,6 +80,9 @@ final class SignInController: NSObject, WKNavigationDelegate, WKUIDelegate, NSWi
         let window: NSWindow
         let address = NSTextField(labelWithString: "")
         var observer: NSKeyValueObservation?
+        let fillButton = NSButton(title: "Fill saved login", target: nil, action: nil)
+        var form: LoginForm?
+        var accounts: [String] = []
         init(view: WKWebView, window: NSWindow) {
             self.view = view
             self.window = window
@@ -89,13 +93,28 @@ final class SignInController: NSObject, WKNavigationDelegate, WKUIDelegate, NSWi
     private var main: Page?
     private var popups: [Page] = []
     private var finished = false
+    private let autofill = LoginAutofill()
+    private var contentController: WKUserContentController?
+    private var awaitingPrompt = false      // signed in, but the save sheet is still open
 
     init(config: WebProviderConfig) {
         self.config = config
     }
 
     func open() {
-        let page = makePage(WebSession.configuration(config), size: NSSize(width: 520, height: 700))
+        // These additions are for sign-in windows only, not the hidden usage reader.
+        let configuration = WebSession.configuration(config)
+        let content = configuration.userContentController
+        contentController = content
+        autofill.install(in: content)
+        autofill.sheetWindow = { [weak self] in self?.main?.window }
+        autofill.onForm = { [weak self] view, form in self?.show(form, in: view) }
+        autofill.onPromptDone = { [weak self] in
+            guard let self, self.awaitingPrompt else { return }
+            self.awaitingPrompt = false
+            self.onSignedIn()
+        }
+        let page = makePage(configuration, size: NSSize(width: 520, height: 700))
         main = page
         // Single-page apps change the address without a navigation, so watch the property.
         page.observer = page.view.observe(\.url, options: [.new]) { [weak self, weak page] _, _ in
@@ -105,8 +124,12 @@ final class SignInController: NSObject, WKNavigationDelegate, WKUIDelegate, NSWi
                 self.checkSignedIn()
             }
         }
-        page.view.load(URLRequest(url: config.signInURL))
         Windows.shared.show(page.window)
+        // Load only once the block list is in place.
+        OneTapBlock.install(in: content) { [weak self] in
+            guard let self, !self.finished, let view = self.main?.view else { return }
+            view.load(URLRequest(url: self.config.signInURL))
+        }
     }
 
     func focus() {
@@ -117,6 +140,7 @@ final class SignInController: NSObject, WKNavigationDelegate, WKUIDelegate, NSWi
 
     func close() {
         finished = true
+        dropPrompt()
         popups.map(\.window).forEach { $0.close() }
         main?.window.close()
     }
@@ -148,11 +172,21 @@ final class SignInController: NSObject, WKNavigationDelegate, WKUIDelegate, NSWi
         content.blendingMode = .behindWindow
         content.state = .active
         let bar = page.address
-        bar.frame = NSRect(x: 8, y: size.height - 20, width: size.width - 16, height: 16)
+        bar.frame = NSRect(x: 8, y: size.height - 20, width: size.width - 152, height: 16)
         bar.autoresizingMask = [.width, .minYMargin]
         view.frame = NSRect(x: 0, y: 0, width: size.width, height: size.height - 24)
         view.autoresizingMask = [.width, .height]
+        let fill = page.fillButton
+        fill.bezelStyle = .rounded
+        fill.controlSize = .small
+        fill.font = .systemFont(ofSize: NSFont.systemFontSize(for: .small))
+        fill.frame = NSRect(x: size.width - 138, y: size.height - 23, width: 134, height: 22)
+        fill.autoresizingMask = [.minXMargin, .minYMargin]
+        fill.target = self
+        fill.action = #selector(fillClicked(_:))
+        fill.isHidden = true
         content.addSubview(bar)
+        content.addSubview(fill)
         content.addSubview(view)
         window.contentView = content
         window.center()
@@ -175,14 +209,67 @@ final class SignInController: NSObject, WKNavigationDelegate, WKUIDelegate, NSWi
             guard let self, !self.finished, let url = self.main?.view.url,
                   self.config.isSignedInURL(url) else { return }
             self.finished = true
-            self.onSignedIn()
+            // Closing now would take the save sheet with it.
+            if self.autofill.isPrompting {
+                self.awaitingPrompt = true
+            } else {
+                self.onSignedIn()
+            }
         }
+    }
+
+    // MARK: Saved logins
+
+    private func show(_ form: LoginForm, in view: WKWebView) {
+        guard let page = page(for: view) else { return }
+        page.form = form
+        page.accounts = autofill.accounts(for: form)
+        page.fillButton.isHidden = page.accounts.isEmpty
+    }
+
+    private func hideFill(_ page: Page) {
+        page.form = nil
+        page.accounts = []
+        page.fillButton.isHidden = true
+    }
+
+    @objc private func fillClicked(_ sender: NSButton) {
+        guard let page = ([main].compactMap { $0 } + popups).first(where: { $0.fillButton === sender }),
+              let form = page.form, page.view.url?.host == form.host else { return }
+        if page.accounts.count == 1 {
+            autofill.fill(page.accounts[0], form: form, in: page.view)
+            return
+        }
+        let menu = NSMenu()
+        for account in page.accounts {
+            let item = menu.addItem(withTitle: account, action: #selector(accountPicked(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = page
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    @objc private func accountPicked(_ item: NSMenuItem) {
+        guard let page = item.representedObject as? Page, let form = page.form,
+              page.view.url?.host == form.host else { return }
+        autofill.fill(item.title, form: form, in: page.view)
+    }
+
+    private func dropPrompt() {
+        awaitingPrompt = false
+        autofill.onPromptDone = {}
+        autofill.cancel()
     }
 
     // MARK: Navigation and popups
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if let page = page(for: webView) { hideFill(page) }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let page = page(for: webView) { showHost(page) }
+        autofill.rescan(webView)
         if webView === main?.view { checkSignedIn() }
     }
 
@@ -229,8 +316,11 @@ final class SignInController: NSObject, WKNavigationDelegate, WKUIDelegate, NSWi
             release(popups.remove(at: i))
         } else if window === main?.window {
             finished = true
+            dropPrompt()
             popups.map(\.window).forEach { $0.close() }
             if let main { release(main) }
+            if let contentController { autofill.uninstall(from: contentController) }
+            contentController = nil
             main = nil
             onClose()
         }
