@@ -650,5 +650,49 @@ enum SelfTest {
         check("inactive daemon is not shown as active",
               !DaemonStatusBar.isHealthy("inactive") && !DaemonStatusBar.isHealthy("not running")
               && DaemonStatusBar.isHealthy("active") && DaemonStatusBar.isHealthy("running"))
+
+        // Menu-bar cup state, Dock ring fraction and failure alerts.
+        let later = { (seconds: TimeInterval) in now.addingTimeInterval(seconds) }
+        var activity = JobActivity()
+        check("icon idle before any job",
+              !activity.update(active: [], now: now) && activity.iconState(now: now) == .idle
+              && activity.dockFraction(now: now) == nil)
+        _ = activity.update(active: ["a", "b"], now: now)
+        check("icon running with an empty ring",
+              activity.iconState(now: now) == .running && activity.dockFraction(now: now) == 0)
+        _ = activity.update(active: ["b"], now: later(1))
+        check("dock fraction is finished jobs over jobs seen", activity.dockFraction(now: later(1)) == 0.5)
+        let finished = activity.update(active: [], now: later(2))
+        check("icon done, then idle with no ring",
+              finished && activity.iconState(now: later(3)) == .done && activity.dockFraction(now: later(3)) == 1
+              && !activity.update(active: [], now: later(3))
+              && activity.iconState(now: later(2 + JobActivity.doneDuration)) == .idle
+              && activity.dockFraction(now: later(2 + JobActivity.doneDuration)) == nil)
+        _ = activity.update(active: ["c"], now: later(4))
+        check("a new job starts a new ring",
+              activity.iconState(now: later(4)) == .running && activity.dockFraction(now: later(4)) == 0)
+        check("a running task has the same id after sessions reorder",
+              JobActivity.activeIDs(in: twoClaudeSnap) == ["claude-c5", "claude-c6"]
+              && JobActivity.activeIDs(in: sameRepoSnap) == ["agy", "claude-c4"])
+
+        let job = { (id: String, failed: Bool, at: TimeInterval) in
+            JobOutcome(id: id, agent: .claude, failed: failed, finished: now.addingTimeInterval(at))
+        }
+        var failures = FailureTracker(since: now)
+        check("failures from before launch and successes are silent",
+              failures.newFailures(in: [job("old", true, -60), job("ok", false, 1)]).isEmpty)
+        check("a new failure fires once",
+              failures.newFailures(in: [job("ok", true, 2)]).map(\.id) == ["ok"]
+              && failures.newFailures(in: [job("ok", true, 2)]).isEmpty
+              && failures.newFailures(in: [job("ok", true, 3)]).isEmpty)
+        check("an older result of the same job does not re-fire",
+              failures.newFailures(in: [job("r", true, 4), job("r", false, 5)]).count == 1
+              && failures.newFailures(in: [job("r", true, 4), job("r", false, 5)]).isEmpty
+              && failures.newFailures(in: [job("r", true, 4)]).isEmpty)
+        check("failed result files become failed outcomes",
+              FailureTracker.outcomes(agy: AgyFiles(run: AgyRun(id: "x", isError: true, modified: now)),
+                                      claude: ClaudeFiles())
+              == [JobOutcome(id: "\(Provider.antigravity.rawValue)-x", agent: .antigravity,
+                             failed: true, finished: now)])
     }
 }

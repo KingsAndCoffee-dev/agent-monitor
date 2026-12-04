@@ -50,8 +50,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panel: MonitorPanel!
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
-    private var shownStatus: RunStatus?
+    private var shownIcon: (status: RunStatus, state: IconState)?
     private var shownToolTip: String?
+    private var activity = JobActivity()
+    private var failures = FailureTracker(since: Date())
+    private let dockProgress = DockProgress()
+    private var attentionRequest: Int?
     private var subscriptions: Set<AnyCancellable> = []
 
     override init() {
@@ -70,7 +74,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = Windows.mainMenu()
         makePanel()
         makeStatusItem()
-        store.onChange = { [weak self] in self?.updateIcon() }   // always called on the main queue
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(displayOptionsChanged),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        store.onChange = { [weak self] in               // always called on the main queue
+            self?.alertNewFailures()
+            self?.updateIcon()
+        }
         Windows.shared.onAllClosed = { [weak self] in
             guard let self, self.defaults.bool(forKey: "panelVisible") else { return }
             self.panel.orderFrontRegardless()
@@ -106,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .store(in: &subscriptions)
         settings.$showAntigravity.combineLatest(settings.$showClaude).receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
+                self?.activity = JobActivity()      // hiding an agent is not its jobs finishing
                 self?.updateIcon()
                 self?.accounts.refreshIfDue()
             }
@@ -231,6 +242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow = window
         window.level = settings.pinned ? .floating : .normal
         Windows.shared.show(window)
+        DispatchQueue.main.async { [weak self] in self?.dockProgress.redraw() }
     }
 
     private func makeSettingsWindow() -> NSWindow {
@@ -295,6 +307,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let next = clamp(panel.frame)
             if !NSEqualRects(next, panel.frame) { panel.setFrame(next, display: false) }
             panel.orderFrontRegardless()
+            if let request = attentionRequest {
+                NSApp.cancelUserAttentionRequest(request)
+                attentionRequest = nil
+            }
         } else {
             panel.orderOut(nil)
         }
@@ -313,9 +329,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateIcon()
     }
 
+    /// Only failures ask for attention, never successes or warnings.
+    private func alertNewFailures() {
+        let new = failures.newFailures(in: FailureTracker.outcomes(agy: store.agy, claude: store.claude))
+        // Hidden agents are still tracked, so showing one later does not replay its failures.
+        let shown = new.contains { $0.agent == .antigravity ? settings.showAntigravity : settings.showClaude }
+        if shown { attentionRequest = NSApp.requestUserAttention(.informationalRequest) }
+    }
+
+    @objc private func displayOptionsChanged(_ notification: Notification) {
+        updateIcon()
+    }
+
+    /// The menu-bar cup, its tooltip and the Dock ring.
     private func updateIcon() {
         let status = store.overall
         guard let button = statusItem?.button else { return }
+        let now = Date()
+        let snapshot = ProjectMonitor.analyze(agy: store.agy, claude: store.claude, now: now,
+                                              showAntigravity: settings.showAntigravity,
+                                              showClaude: settings.showClaude)
+        if activity.update(active: JobActivity.activeIDs(in: snapshot), now: now) {
+            // "Done" must end on time even if the next refresh is further off.
+            DispatchQueue.main.asyncAfter(deadline: .now() + JobActivity.doneDuration + 0.1) { [weak self] in
+                self?.updateIcon()
+            }
+        }
+        let state = activity.iconState(now: now)
+        dockProgress.set(fraction: activity.dockFraction(now: now))
+        MenuBarIcon.setPulsing(state == .running && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                               on: button)
         var lines = ["Agent Monitor: \(status.rawValue)" + (settings.simpleView ? " (Simple view)" : "")]
         if settings.showAntigravity { lines.append("Antigravity: \(store.agyStatus.rawValue)") }
         if settings.showClaude { lines.append("Claude Code: \(store.claudeStatus.rawValue)") }
@@ -324,15 +367,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             shownToolTip = toolTip
             button.toolTip = toolTip
         }
-        guard status != shownStatus else { return }
-        shownStatus = status
-        let text = "Agent Monitor: \(status.rawValue)"
-        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [NSColor(Theme.color(status))]))
-        let image = NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: text)?
-            .withSymbolConfiguration(config)
-        image?.isTemplate = false
-        button.image = image
+        if let shownIcon, shownIcon == (status, state) { return }
+        shownIcon = (status, state)
+        button.image = MenuBarIcon.image(state, description: "Agent Monitor: \(status.rawValue), \(state.rawValue)")
+        // Problems keep their colour; otherwise the menu bar picks the tint.
+        let isProblem = status == .error || status == .notSignedIn
+        button.contentTintColor = isProblem ? NSColor(Theme.color(status)) : nil
     }
 
     @objc private func clicked() {
