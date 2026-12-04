@@ -1,7 +1,7 @@
 import AppKit
 
-/// The app is normally an accessory (no Dock icon). While the Settings window is
-/// open it becomes a regular app so copy, paste and focus work.
+/// Tracks the open Settings windows. The app is always a regular app (permanent
+/// Dock icon), so opening or closing a window never changes the activation policy.
 @MainActor
 final class Windows: NSObject {
     static let shared = Windows()
@@ -14,8 +14,6 @@ final class Windows: NSObject {
             NotificationCenter.default.addObserver(
                 self, selector: #selector(willClose), name: NSWindow.willCloseNotification, object: window)
         }
-        NSApp.setActivationPolicy(.regular)
-        // Activation only takes effect after the policy change has been processed.
         DispatchQueue.main.async {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
@@ -39,7 +37,6 @@ final class Windows: NSObject {
         open.removeAll { $0 === window }
         DispatchQueue.main.async {
             guard self.open.isEmpty else { return }
-            NSApp.setActivationPolicy(.accessory)
             self.onAllClosed()
         }
     }

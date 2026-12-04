@@ -27,11 +27,18 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>LSUIElement</key><true/>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
 PLIST
+
+# App icon: render the iconset with Icon/make-icon.swift, then pack it with iconutil.
+mkdir -p "$APP/Contents/Resources"
+ICONSET="$STAGE/AppIcon.iconset"
+swiftc -O -o "$STAGE/make-icon" Icon/make-icon.swift
+"$STAGE/make-icon" "$ICONSET"
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 codesign --force --sign - "$APP"
 mkdir -p build-output

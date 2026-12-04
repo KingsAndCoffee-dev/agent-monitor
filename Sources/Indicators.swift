@@ -52,8 +52,7 @@ enum MenuBarIcon {
     }
 }
 
-/// A static progress ring over the app icon on the Dock tile. The tile is only
-/// visible while the app is a regular app, which is while Settings is open.
+/// A static progress ring over the app icon on the Dock tile.
 @MainActor
 final class DockProgress {
     private var shown: Double?

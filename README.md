@@ -18,7 +18,7 @@ Build only: `bash build.sh`. Run the self-test: `build-output/AgentMonitor.app/C
 - The button left of the gear switches between detailed and Simple view (see below).
 - Icon color: red = error, yellow = not signed in, green = running, gray = idle or unknown. It follows the local tool status of the visible tabs.
 
-While the Settings window is open the app also shows a Dock icon, so that copy and paste work.
+The app always has a Dock icon. It shows a progress ring while agents are working and bounces once when a job fails. Clicking the Dock icon shows the panel.
 
 ### Simple view
 

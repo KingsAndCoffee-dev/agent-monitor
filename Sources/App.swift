@@ -21,7 +21,7 @@ enum Main {
         let d = AppDelegate()
         delegate = d
         app.delegate = d
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(.regular)   // permanent Dock icon: ring and failure bounce always show
         app.run()
     }
 }
