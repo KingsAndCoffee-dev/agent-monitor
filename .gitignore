@@ -3,3 +3,5 @@
 /windows/**/bin/
 /windows/**/obj/
 /dist/
+/web/**/bin/
+/web/**/obj/

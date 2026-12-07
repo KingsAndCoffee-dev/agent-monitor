@@ -1,6 +1,6 @@
 # Agent Monitor
 
-A small macOS (13+) menu-bar app and floating panel that shows what the Antigravity and Claude Code command-line tools are doing, and your Antigravity plan and Grok usage. It only reads, except that, when you ask, **Sign in** and **Sign out** run Claude Code's own sign-in commands, and Antigravity's **Sign in** opens `agy` in Terminal.
+A small macOS (13+) menu-bar app and floating panel that shows what the Antigravity and Claude Code command-line tools are doing, and your Antigravity plan and Grok usage. It only reads, except that, when you ask, **Sign out** runs Claude Code's own sign-out command, and Antigravity's **Sign in** opens `agy` in Terminal.
 
 ## Install
 
@@ -50,7 +50,7 @@ Off by default. It stacks a Grok usage card and the visible agents, each with it
 
 **Sign in** (in Settings, a tab, or Simple view) is shown only when an account is known to be signed out. A signed-in account shows **Signed in** instead, and no button is offered while the status is unknown. Claude is signed in when `claude auth status` reports `loggedIn`; Antigravity when `agy usage --json` returns `SUCCESS` with quota groups. The app has no sign-in window of its own, no web view, no saved passwords, and no website cookie store.
 
-- **Claude:** the app runs `claude auth login` (the Claude subscription sign-in), which opens the browser. If that command cannot be run, the app opens `https://claude.ai/login` instead and says so; signing in on the website alone does not sign in Claude Code. The app checks `claude auth status` every 5 s for up to 5 minutes. A sign-in command still running after 5 minutes is stopped.
+- **Claude:** other apps may not offer Claude sign-in, so **Copy sign-in command** copies `claude auth login` for you to run in a terminal. The app then checks `claude auth status` every 5 s for up to 5 minutes.
 - **Antigravity:** `agy` has no sign-in subcommand or sign-in webpage; it signs in on its first interactive run. The app opens Terminal running `agy` (`~/.local/bin/agy` first) through a small script, `agent-monitor-signin/agy-sign-in.command` in your temporary folder. Finish signing in there; the app checks `agy usage --json` every 5 s for up to 5 minutes. The Terminal window is yours to close. If `agy` is not installed, the app shows a warning.
 - **Sign out:** for Claude, after you confirm, the app runs `claude auth logout`, which signs Claude Code out on this Mac. There is no Antigravity sign-out here; use the Antigravity app.
 
@@ -61,7 +61,7 @@ Off by default. It stacks a Grok usage card and the visible agents, each with it
 
 - **Grok:** its own tab (a card on top in Simple view), with no sign-in: plan, weekly percent used, reset time, credits left, and a **Usage & Billing** link to `https://grok.com/dashboard`. It reads two local files at the refresh interval:
   - `~/Library/Application Support/AgentMonitor/grok-usage.json`, which the app does not write, with `fetchedAt`, `plan`, `percentUsed`, `sharedWithOtherApps`, `resetAt`, `creditsLeftUsd`, and `bots` (`name`, `sharePercent`). `fetchedAt` and `percentUsed` are required. It is marked stale after 12 hours.
-  - Grok Bot's unofficial weekly-usage cache, the `*.weekly-usage.cache` blob in `~/Library/Application Support/Grok Bot/sand-client-persistence`. Its format may change without notice; if it is missing, expired, or unreadable it is ignored.
+  - Only when **Read Grok Bot cache (unofficial)** is on in Settings (off by default): the `*.weekly-usage.cache` blob in `~/Library/Application Support/Grok Bot/sand-client-persistence`. Its format may change without notice; if it is missing, expired, or unreadable it is ignored.
 
   The newer reading wins. The cache has no bot shares or sharing note, so those still come from a file under 12 hours old. A failed read keeps the last good values, marked stale.
 
@@ -70,7 +70,7 @@ The parsers are in `Sources/Usage.swift`; file reads, sign-in, and the addresses
 **What is not verified**
 
 - The `agy usage --json` parser has been tested only on sample output. A signed-out `agy` has not been observed: it is recognised by phrases such as "not signed in" or "authentication required", and anything else is shown as a read failure.
-- Neither sign-in (Claude in the browser, Antigravity in Terminal) has been run end to end.
+- Neither sign-in (Claude by its command, Antigravity in Terminal) has been run end to end.
 
 ### Left over from earlier versions
 
@@ -93,8 +93,12 @@ Earlier versions signed in inside the app. This version does not read or delete 
 ## Privacy
 
 - The app itself does not load claude.ai or Google pages and makes no network requests of its own. It only runs the documented command-line tools and asks macOS to open addresses in your default browser.
-- The only commands it runs are `agy remote-control status`, `agy usage --json`, `claude auth status`, and, when you ask, `claude auth login`, `claude auth logout`, and `agy` in a Terminal window. Those tools make their own network requests.
-- It stores no passwords. It does not read browser cookies, browser password stores, Keychain items, or sign-in tokens. The output of `claude auth login` is discarded.
+- The only commands it runs are `agy remote-control status`, `agy usage --json`, `claude auth status`, and, when you ask, `claude auth logout` and `agy` in a Terminal window. Those tools make their own network requests.
+- It stores no passwords. It does not read browser cookies, browser password stores, Keychain items, or sign-in tokens.
 - Nothing else leaves the Mac. The app has no server, analytics, or update check of its own.
 - Usage values are kept in memory only. Command output is never saved or logged.
 - It keeps no prompts or Claude replies, and hides email addresses. The Antigravity tab and Simple view show one short line of the last error or response; without a saved Antigravity result or log, Simple view shows the last daemon log line.
+
+## Web version
+
+`bash web/run.sh` starts a read-only server on your own computer and prints the address to open. It needs the .NET SDK; the web download on the releases page does not. Details: `web/CONTEXT.md`.

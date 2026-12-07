@@ -109,7 +109,7 @@ sealed class SettingsWindow : Window
                 snap.Commands.Auth?.LoggedIn == true ? Theme.Success : snap.Commands.Auth?.LoggedIn == false ? Theme.Warning : Theme.Muted),
             Ui.Text(snap.Commands.AuthText, Theme.Muted, 12),
         };
-        if (snap.Commands.Auth?.LoggedIn == false) claudeRows.Add(Ui.TextButton("Sign in", () => signIn(Provider.Claude)));
+        if (snap.Commands.Auth?.LoggedIn == false) claudeRows.Add(Ui.TextButton("Copy sign-in command", () => signIn(Provider.Claude)));
         if (snap.Commands.Auth?.LoggedIn == true) claudeRows.Add(Ui.TextButton("Sign out", signOutClaude, Theme.Warning));
         body.Children.Add(Ui.Card(claudeRows.ToArray()));
 
@@ -126,9 +126,10 @@ sealed class SettingsWindow : Window
         var grokRows = new List<UIElement> { Ui.Header("Grok", snap.GrokSource, Views.GrokColor(snap)) };
         if (snap.Grok is { } g) grokRows.Add(Ui.Text("Updated " + Fmt.Time(g.Updated), Theme.Muted, 12));
         if (snap.GrokWarning is { } gw) grokRows.Add(Ui.WarningRow(gw, false));
-        grokRows.Add(Ui.Text(@"Read from grok-usage.json in %APPDATA%\AgentMonitor, or the Grok Bot cache. There is no sign-in.", Theme.Muted, 12));
+        grokRows.Add(Check("Read Grok Bot cache (unofficial)", settings.ReadGrokBotCache, v => settings.ReadGrokBotCache = v));
+        grokRows.Add(Ui.Text(@"Read from grok-usage.json in %APPDATA%\AgentMonitor. The box above also reads the Grok Bot cache, which xAI does not support. There is no sign-in.", Theme.Muted, 12));
         body.Children.Add(Ui.Card(grokRows.ToArray()));
-        body.Children.Add(Ui.Text("Claude sign-in runs claude auth login; Antigravity sign-in opens a command prompt running agy. Agent Monitor never sees your password.",
+        body.Children.Add(Ui.Text("Claude sign-in: run claude auth login in a terminal; Antigravity sign-in opens a command prompt running agy. Agent Monitor never sees your password.",
             Theme.Muted, 12));
 
         body.Children.Add(Ui.Heading("Error log"));

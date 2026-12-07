@@ -90,6 +90,17 @@
     </div>
   </section>
 
+  <section id="web">
+    <h2>Web version</h2>
+    <p class="lede">Prefer a browser tab? Download the web version and open it. It runs on your own computer and shows the same four tabs. It is not a website that holds your data.</p>
+    <ul style="margin-top:1rem">
+      <li id="row-webmac" hidden><a id="link-webmac">Web version for Mac with Apple Silicon (.zip)</a></li>
+      <li id="row-webwin" hidden><a id="link-webwin">Web version for Windows 64-bit (.zip)</a></li>
+      <li id="web-none"><a href="https://github.com/KingsAndCoffee-dev/agent-monitor/releases">Get it from releases</a></li>
+    </ul>
+    <p class="note">Unzip it and open <b>agent-monitor-web</b>. A terminal window appears and your browser opens. Closing that window stops it. The first time, your Mac or Windows may warn you: use the same steps as below.</p>
+  </section>
+
   <section>
     <h2>First time opening it?</h2>
     <dl>
@@ -127,8 +138,9 @@
     if (!r.ok) throw new Error("No release"); return r.json();
   }).then(function (latest) {
     var find = function (re) { var a = latest.assets.filter(function (x) { return re.test(x.name); })[0]; return a ? a.browser_download_url : ""; };
-    var files = { mac: find(/\.dmg$/i), win: find(/\.exe$/i) };
+    var files = { mac: find(/\.dmg$/i), win: find(/\.exe$/i), webmac: find(/Web.*mac.*\.zip$/i), webwin: find(/Web.*windows.*\.zip$/i) };
     Object.keys(files).forEach(function (k) { if (files[k]) { el("link-" + k).href = files[k]; el("row-" + k).hidden = false; } });
+    el("web-none").hidden = Boolean(files.webmac || files.webwin);
     el("version").textContent = "Version " + String(latest.tag_name).replace(/^v/, "");
     el("version").hidden = false;
     var file = os === "mac" ? files.mac : os === "windows" ? files.win : "";

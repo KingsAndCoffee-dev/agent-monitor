@@ -19,6 +19,8 @@ enum SelfTest {
         check("agy id and reason", agy?.id == "abcdef12" && agy?.finishedReason == "error")
         check("agy tokens and duration", agy?.totalTokens == 42 && agy?.duration == 12.5)
         check("agy error flag", agy?.isError == true)
+        check("an agy reply is never kept",
+              Parse.agyRun(Data(#"{"conversation_id":"x","status":"SUCCESS","response":"secret reply"}"#.utf8), modified: Date())?.note == nil)
         check("agy note is one line and masked", agy?.note == "quota hit for [email hidden]")
         check("agy OK", Parse.agyRun(Data(#"{"status":"OK","error":null}"#.utf8), modified: now)?.isError == false)
         check("agy partial file", Parse.agyRun(Data(#"{"status":"O"#.utf8), modified: now) == nil)
@@ -254,8 +256,8 @@ enum SelfTest {
 
     /// Checks the argument lists only; no command is run.
     private static func commandTest(_ check: (String, Bool) -> Void) {
-        check("command arguments", Command.claudeLogin.tool == "claude"
-              && Command.claudeLogin.arguments == ["auth", "login"]
+        check("command arguments", Command.claudeLogout.tool == "claude"
+              && Accounts.claudeSignInCommand == "claude auth login"
               && Command.claudeLogout.arguments == ["auth", "logout"]
               && Command.agyUsage.tool == "agy" && Command.agyUsage.arguments == ["usage", "--json"])
     }

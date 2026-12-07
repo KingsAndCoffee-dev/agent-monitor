@@ -28,3 +28,4 @@
 ## Codebase map
 - Before non-trivial work, read `docs/map/CONTEXT.md` (data flow, where to go, easy mix-ups); for UI changes also `docs/map/design-rules.md`.
 - Update the matching `docs/map/parts/*.md` in the same change, then run `bash docs/map/check.sh`.
+- The web version is in `web/` (start at `web/CONTEXT.md`). It reuses `windows/Core`, so a `Core` change can affect it.

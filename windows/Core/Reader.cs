@@ -30,7 +30,12 @@ public sealed class Reader
                 RunningFor = running && parsed.RunStart is { } s ? Math.Max(0, (now - s).TotalSeconds) : null,
             };
         }
-        return files;    // Windows has no known antigravity daemon log, so `DaemonLine` stays empty
+        if (Paths.AgyDaemonLog is { } daemonPath && Files.Info(daemonPath) is { } daemon && Files.TailText(daemon, 8_000) is { } tail)
+        {
+            var last = tail.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault();
+            if (last != null) files = files with { DaemonLine = Parse.MaskEmails(Parse.OneLine(last)) };
+        }
+        return files;
     }
 
     static T? Checked<T>(byte[] data, FileRecord f, Func<byte[], T?> parse) where T : class
@@ -44,8 +49,9 @@ public sealed class Reader
     public static List<FileRecord> ClaudeResultFiles()
     {
         var files = Files.List(Paths.Temp, n => n.StartsWith("claude-", StringComparison.Ordinal) && n.EndsWith(".json", StringComparison.Ordinal));
-        files.AddRange(Files.List(Path.Combine(Paths.Temp, "claude"), n => n.EndsWith(".json", StringComparison.Ordinal))
-            .Where(f => f.Size <= 4_000_000 && Files.Read(f, 0, 256) is { } head && Parse.LooksLikeClaudeResult(head)));
+        foreach (var (folder, prefix) in Paths.SandboxResultFolders())
+            files.AddRange(Files.List(folder, n => n.StartsWith(prefix, StringComparison.Ordinal) && n.EndsWith(".json", StringComparison.Ordinal))
+                .Where(f => f.Size <= 4_000_000 && Files.Read(f, 0, 256) is { } head && Parse.LooksLikeClaudeResult(head)));
         return files.DistinctBy(f => f.Path).OrderByDescending(f => f.Modified).ToList();
     }
 

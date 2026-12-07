@@ -10,6 +10,8 @@ final class AppSettings: ObservableObject {
     @Published var showClaude: Bool { didSet { defaults.set(showClaude, forKey: "showClaude") } }
     /// Grok is not an agent, so it can be hidden even when it is the last usage tab.
     @Published var showGrok: Bool { didSet { defaults.set(showGrok, forKey: "showGrok") } }
+    /// Grok Bot's cache is an unofficial source, so reading it is opt-in.
+    @Published var readGrokBotCache: Bool { didSet { defaults.set(readGrokBotCache, forKey: "readGrokBotCache") } }
     /// The one state behind both the push pin and "Always on top".
     @Published var pinned: Bool { didSet { defaults.set(pinned, forKey: "pinned") } }
     /// Compact panel: status, usage bar and reset time only.
@@ -19,7 +21,7 @@ final class AppSettings: ObservableObject {
 
     init() {
         defaults.register(defaults: ["refreshSeconds": 5, "showAntigravity": true,
-                                     "showClaude": true, "showGrok": true, "pinned": true,
+                                     "showClaude": true, "showGrok": true, "pinned": true, "readGrokBotCache": false,
                                      "simpleView": false])
         let saved = defaults.integer(forKey: "refreshSeconds")
         refreshSeconds = Self.intervals.contains(saved) ? saved : 5
@@ -29,6 +31,7 @@ final class AppSettings: ObservableObject {
         showClaude = claude || !agy
         showGrok = defaults.bool(forKey: "showGrok")
         pinned = defaults.bool(forKey: "pinned")
+        readGrokBotCache = defaults.bool(forKey: "readGrokBotCache")
         simpleView = defaults.bool(forKey: "simpleView")
     }
 

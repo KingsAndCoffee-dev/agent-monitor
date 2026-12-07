@@ -95,7 +95,7 @@ struct SettingsView: View {
         if a.waiting { WaitingText(provider: p) }
         // When signed in, the status line above says so in place of the button.
         if a.signedIn == false {
-            Button("Sign in") { accounts.signIn(p) }
+            Button(p == .claude ? "Copy sign-in command" : "Sign in") { accounts.signIn(p) }
         } else if a.signedIn == true && p == .claude {
             Button("Sign out…", action: signOutClaude)
         }
@@ -117,8 +117,9 @@ struct SettingsView: View {
         if let r = g.reading {
             Text("Updated \(Fmt.ago(r.updated, now: now))").foregroundColor(Theme.muted)
         }
-        Text("Read from ~/Library/Application Support/AgentMonitor/grok-usage.json, "
-             + "or Grok Bot's weekly-usage cache when that is newer.")
+        toggle("Read Grok Bot cache (unofficial)", $settings.readGrokBotCache)
+        Text("Read from ~/Library/Application Support/AgentMonitor/grok-usage.json. "
+             + "The switch above also reads Grok Bot's weekly-usage cache, which xAI does not support.")
             .foregroundColor(Theme.muted).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
     }
 

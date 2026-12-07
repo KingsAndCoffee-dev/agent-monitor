@@ -278,7 +278,7 @@ public static partial class Parse
             Duration = Num(o, "duration_seconds"),
             Turns = Num(o, "num_turns") is { } t ? (int)t : null,
             TotalTokens = usage is { } u && Num(u, "total_tokens") is { } tt ? (long)tt : null,
-            Note = (error ?? Str(o, "response")) is { } n ? OneLine(n) : null,
+            Note = error is { } n ? OneLine(n) : null,     // errors only: the reply is never kept
             IsError = error != null || upper.Contains("ERROR") || upper.Contains("FAIL"),
             Modified = modified,
             ProjectKey = project?.Key,

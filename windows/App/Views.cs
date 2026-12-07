@@ -126,7 +126,7 @@ sealed class Views
         if (c.TodayCost is { } cost) rows.Add(Ui.Row("Cost today", Fmt.Cost(cost)));
         if (RecentActivity.Line(c, now) is { } line) rows.Add(Ui.Text(line, Theme.Muted, 12));
         foreach (var w in ProjectsOf(s, now).WarningsFor(Provider.Claude)) rows.Add(Ui.Warning(w));
-        if (s.Commands.Auth?.LoggedIn == false) rows.Add(Ui.TextButton("Sign in", () => signIn(Provider.Claude)));
+        if (s.Commands.Auth?.LoggedIn == false) rows.Add(Ui.TextButton("Copy sign-in command", () => signIn(Provider.Claude)));
         rows.Add(Ui.TextButton("Plan usage on claude.ai", () => Ui.Open(Links.ClaudeUsage)));
         yield return Ui.Card(rows.ToArray());
 

@@ -42,7 +42,7 @@ outside files + CLI commands          (inputs.md)
 - **Two kinds of status.** `RunStatus` (Running / Idle / Error / Not signed in / Unknown) comes from files and status commands and sets the menu-bar **tint**. `IconState` (idle / running / done) comes from active jobs and sets the cup's **pulse and the Dock ring**. `App.updateIcon()` uses both.
 - **Two meanings of "running".** `Store` says running if `/tmp/agy.log` changed in the last 60 s, or the newest Claude transcript in the last 90 s. `ProjectMonitor` counts a job as active if it is running **or** stuck (for up to 30 min). The Dock ring can stay on while the tab says Idle.
 - **Usage goes both ways.** Antigravity reports percent *remaining*; Grok reports percent *used*. Bars always fill the used part (`UsageLimit.usedFraction`). Claude shows **tokens today** from transcripts, not plan limits: no local source for its 5-hour or weekly limits was found.
-- **Sign-in differs per tool.** Claude runs `claude auth login`. Antigravity opens Terminal on `agy`. There is no Antigravity sign-out and no in-app web view.
+- **Sign-in differs per tool.** For Claude the app only copies `claude auth login` for the user to run. Antigravity opens Terminal on `agy`. There is no Antigravity sign-out and no in-app web view.
 
 ## Gone, don't bring back
 

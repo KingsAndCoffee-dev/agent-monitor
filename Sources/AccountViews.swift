@@ -65,7 +65,7 @@ struct ClaudeAccountCard: View {
             Row("Plan status", account.detail)
             if let warning = account.warning { WarningRow(message: warning) }
             if account.signedIn != false { UsageLink() }
-            if account.signedIn == false { LinkButton("Sign in", action: signIn) }
+            if account.signedIn == false { LinkButton("Copy sign-in command", action: signIn) }
             if account.waiting { WaitingText(provider: .claude) }
         }
     }
@@ -170,7 +170,7 @@ struct WaitingText: View {
 
     var body: some View {
         Text(provider == .claude
-             ? "Finish signing in in your browser…"
+             ? "Copied. Run claude auth login in a terminal; this updates by itself."
              : "Finish signing in in the Terminal window running agy… This updates by itself.")
             .foregroundColor(Theme.muted).fixedSize(horizontal: false, vertical: true)
     }

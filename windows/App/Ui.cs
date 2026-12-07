@@ -158,6 +158,5 @@ static class Ui
 static class Links
 {
     public const string ClaudeUsage = "https://claude.ai/settings/usage";
-    public const string ClaudeSignIn = "https://claude.ai/login";
     public const string GrokUsage = "https://grok.com/dashboard";
 }

@@ -2,7 +2,7 @@ import Foundation
 
 /// The only commands this app can ever run.
 enum Command {
-    case agyDaemon, agyUsage, claudeAuth, claudeLogin, claudeLogout
+    case agyDaemon, agyUsage, claudeAuth, claudeLogout
 
     var tool: String { self == .agyDaemon || self == .agyUsage ? "agy" : "claude" }
     var arguments: [String] {
@@ -10,7 +10,6 @@ enum Command {
         case .agyDaemon: return ["remote-control", "status"]
         case .agyUsage: return ["usage", "--json"]
         case .claudeAuth: return ["auth", "status"]
-        case .claudeLogin: return ["auth", "login"]     // Claude subscription, the default
         case .claudeLogout: return ["auth", "logout"]
         }
     }

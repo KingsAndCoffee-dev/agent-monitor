@@ -11,5 +11,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Core\AgentMonitor.Core.csproj" />
+    <Compile Include="..\..\web\Server\Guard.cs" Link="Guard.cs" />
   </ItemGroup>
 </Project>

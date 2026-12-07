@@ -9,8 +9,6 @@ enum Provider: String, CaseIterable {
 
 /// Every address the app asks the default browser to open. The app itself loads none of them.
 enum Links {
-    /// Used only if `claude auth login` cannot be run.
-    static let claudeSignIn = URL(string: "https://claude.ai/login")!
     static let claudeUsage = URL(string: "https://claude.ai/settings/usage")!
     static let grokUsage = URL(string: "https://grok.com/dashboard")!
 }
@@ -60,7 +58,7 @@ struct Account: Equatable {
     var waiting = false         // a sign-in is being watched for
 }
 
-/// Sign-in (Claude in the browser, Antigravity in Terminal), the Antigravity
+/// Sign-in (Claude by its own command, Antigravity in Terminal), the Antigravity
 /// quota, and Grok usage. Claude's state comes from the store's `claude auth status`.
 @MainActor
 final class Accounts: ObservableObject {
@@ -80,7 +78,6 @@ final class Accounts: ObservableObject {
     private var lastUsageRead = Date.distantPast
     private var readingUsage = false
     private var polls: [Provider: Task<Void, Never>] = [:]
-    private var login: Process?     // our running `claude auth login`
     private var subscription: AnyCancellable?
 
     init(settings: AppSettings, store: Store) {
@@ -111,11 +108,18 @@ final class Accounts: ObservableObject {
 
     // MARK: Grok usage
 
+    /// Drops what was read, so switching the cache off also removes its figures.
+    func resetGrok() {
+        grok = GrokUsageState()
+        readGrok()
+    }
+
     private func readGrok() {
+        let useCache = settings.readGrokBotCache     // unofficial source, off unless chosen
         grokQueue.async { [weak self] in
             let now = Date()
             let file = GrokFiles.readUsage(GrokFiles.usageFile)
-            let cache = GrokFiles.readCache(GrokFiles.cacheFolder, now: now)
+            let cache = useCache ? GrokFiles.readCache(GrokFiles.cacheFolder, now: now) : nil
             Task { @MainActor [weak self] in self?.apply(file, cache: cache, now: now) }
         }
     }
@@ -233,7 +237,7 @@ final class Accounts: ObservableObject {
             }
             self?.finishPolling(p, signedIn: signedIn)
         }
-        if let agy { openAgyInTerminal(agy) } else { startClaudeLogin() }
+        if let agy { openAgyInTerminal(agy) } else { copyClaudeSignIn() }
     }
 
     private func checkSignedIn(_ p: Provider) async -> Bool {
@@ -290,70 +294,19 @@ final class Accounts: ObservableObject {
         update(.antigravity) { $0.waiting = false; $0.warning = reason + ". Run agy in a terminal to sign in." }
     }
 
-    private func open(_ url: URL, for p: Provider) {
-        guard !NSWorkspace.shared.open(url) else { return }
-        ErrorLog.shared.log("\(p.rawValue)-signin", "could not open the default browser")
-        update(p) { $0.warning = "could not open the default browser" }
-    }
+    /// Anthropic does not let other apps offer Claude sign-in, so the user runs
+    /// Claude Code's own command. This app only copies it and watches the status.
+    static let claudeSignInCommand = "claude auth login"
 
-    /// `claude auth login` opens the default browser itself. Its output can hold
-    /// sign-in addresses, so it is discarded.
-    private func startClaudeLogin() {
-        stopLogin()
-        guard let process = Command.claudeLogin.process() else {
-            fallBackToWebsite("claude not found")
-            return
-        }
-        // An open pipe: end-of-file on input could end the command early.
-        process.standardInput = Pipe()
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        let started = Date()
-        process.terminationHandler = { [weak self] ended in
-            let code = ended.terminationStatus
-            Task { @MainActor in
-                guard let self, self.login === ended else { return }    // not one we stopped
-                self.login = nil
-                guard code != 0 else { return }
-                // Failing at once means the browser was probably never opened.
-                if Date().timeIntervalSince(started) < 5 {
-                    self.fallBackToWebsite("`claude auth login` failed (exit \(code))")
-                } else {
-                    ErrorLog.shared.log("claude-signin", "`claude auth login` ended with exit \(code)")
-                }
-            }
-        }
-        login = process
-        do { try process.run() } catch {
-            login = nil
-            fallBackToWebsite("claude could not be started")
-            return
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.signInWindow) { [weak self] in
-            Task { @MainActor in
-                if let self, self.login === process { self.stopLogin() }
-            }
-        }
-    }
-
-    private func fallBackToWebsite(_ reason: String) {
-        ErrorLog.shared.log("claude-signin", reason + "; opening claude.ai instead")
-        update(.claude) { $0.warning = reason + ". Signing in on claude.ai does not sign in Claude Code." }
-        open(Links.claudeSignIn, for: .claude)
-    }
-
-    /// Ends only the sign-in command this app started.
-    func stopLogin() {
-        let process = login
-        login = nil
-        if let process, process.isRunning { process.terminate() }
+    private func copyClaudeSignIn() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(Self.claudeSignInCommand, forType: .string)
     }
 
     /// The caller must have confirmed this: it signs Claude Code out on this Mac.
     func signOutClaude() {
         polls[.claude]?.cancel()
         polls[.claude] = nil
-        stopLogin()
         update(.claude) { $0.waiting = false; $0.warning = nil }
         store.logout { [weak self] ok in
             guard !ok else { return }

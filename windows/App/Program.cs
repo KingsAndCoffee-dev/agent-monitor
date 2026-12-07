@@ -41,8 +41,9 @@ static class Program
             var token = signInWatch.Token;
             if (p == Provider.Claude)
             {
-                // `claude auth login` opens the browser itself. If it cannot run, open the sign-in page instead.
-                if (Commands.StartLogin() == null) Ui.Open(Links.ClaudeSignIn);
+                // Other apps may not offer Claude sign-in, so only copy Claude Code's own command.
+                try { Clipboard.SetText(Commands.ClaudeSignIn); }
+                catch (System.Runtime.InteropServices.COMException) { ErrorLog.Shared.Log("sign-in", "the clipboard was busy"); }
             }
             else
             {

@@ -95,7 +95,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        accounts.stopLogin()
     }
 
     /// Each publisher also delivers the current value, so this starts everything.
@@ -123,6 +122,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .store(in: &subscriptions)
         settings.$showGrok.removeDuplicates().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.accounts.refreshIfDue() }
+            .store(in: &subscriptions)
+        settings.$readGrokBotCache.removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.accounts.resetGrok() }
             .store(in: &subscriptions)
         settings.$simpleView.removeDuplicates().receive(on: DispatchQueue.main)
             .sink { [weak self] simple in

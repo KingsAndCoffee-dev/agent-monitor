@@ -392,7 +392,7 @@ enum Parse {
             duration: double(o["duration_seconds"]),
             turns: int(o["num_turns"]),
             totalTokens: int(usage?["total_tokens"]),
-            note: (error ?? string(o["response"])).map { oneLine($0) },
+            note: error.map { oneLine($0) },     // errors only: the reply is never kept
             isError: error != nil || upper.contains("ERROR") || upper.contains("FAIL"),
             modified: modified,
             projectKey: project?.key,

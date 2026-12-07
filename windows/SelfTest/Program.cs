@@ -62,6 +62,7 @@ Check(Parse.DetectRepeatingAction(same.Take(3).ToList()) is null, "three is not 
 var agy = Parse.AgyRunFrom(B("""{"conversation_id":"abcdef123456","status":"SUCCESS","duration_seconds":12.5,"num_turns":3,"usage":{"total_tokens":900},"cwd":"C:\\w\\proj","response":"done"}"""), now);
 Eq(agy?.Id, "abcdef12", "agy run id");
 Check(agy is { IsError: false, TotalTokens: 900, Turns: 3 }, "agy run fields");
+Check(agy?.Note is null, "an agy reply is never kept");
 Eq(agy?.ProjectName, "proj", "agy run project from cwd");
 Check(Parse.AgyRunFrom(B("""{"conversation_id":"x","status":"ERROR"}"""), now)?.IsError == true, "agy ERROR status is an error");
 Check(Parse.AgyRunFrom(B("""{"conversation_id":"x","status":"ok","error":"boom"}"""), now)?.IsError == true, "agy error field is an error");
@@ -292,6 +293,20 @@ Eq(Fmt.Duration(125), "2m 05s", "duration minutes");
 Eq(Fmt.ShortMinutes(3720), "1h 2m", "short minutes with hours");
 Eq(Fmt.Ago(now.AddSeconds(-90), now), "1m ago", "ago in minutes");
 Eq(Fmt.Ago(now.AddSeconds(3), now), "just now", "a time slightly ahead counts as now");
+
+// MARK: Web server rules
+var guard = new AgentMonitor.Web.Guard(8737, "secret");
+const string host = "127.0.0.1:8737", data = AgentMonitor.Web.Guard.DataPath;
+Eq(guard.Check("GET", "/", host, null, null), 200, "the page needs no token");
+Eq(guard.Check("GET", data, host, null, "secret"), 200, "data with the token");
+Eq(guard.Check("GET", data, host, null, null), 401, "data without a token is refused");
+Eq(guard.Check("GET", data, host, null, "wrong"), 401, "a wrong token is refused");
+Eq(guard.Check("GET", data, "evil.example:8737", null, "secret"), 403, "a foreign Host is refused");
+Eq(guard.Check("GET", data, host, "https://evil.example", "secret"), 403, "a foreign Origin is refused");
+Eq(guard.Check("POST", data, host, null, "secret"), 405, "nothing can be changed");
+Eq(guard.Check("OPTIONS", data, host, null, null), 405, "no preflight is granted");
+Eq(guard.Check("GET", "/../etc/hosts", host, null, null), 404, "only the listed files are served");
+Check(!new AppSettings().ReadGrokBotCache, "the Grok Bot cache is off until chosen");
 
 try { Directory.Delete(root, true); } catch (IOException) { }
 Console.WriteLine($"{total - failures}/{total} passed");

@@ -59,7 +59,8 @@ public sealed class Monitor : IDisposable
 
     readonly AppSettings settings;
     readonly Reader reader = new();
-    readonly GrokUsageState grok = new();
+    GrokUsageState grok = new();
+    bool grokUsedCache;
     readonly object gate = new();
     readonly List<Timer> timers = new();
     Snapshot current = Snapshot.Empty;
@@ -127,7 +128,10 @@ public sealed class Monitor : IDisposable
     void ReadGrok(DateTimeOffset now)
     {
         var file = ReadGrokFile();
-        var cache = ReadGrokCache(now);
+        // Switching the cache off also removes the figures it gave.
+        if (grokUsedCache && !settings.ReadGrokBotCache) grok = new GrokUsageState();
+        grokUsedCache = settings.ReadGrokBotCache;
+        var cache = settings.ReadGrokBotCache ? ReadGrokCache(now) : null;
         grok.Apply(file, cache, now);
         Update(s => s with
         {

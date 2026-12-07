@@ -4,7 +4,7 @@ using System.Text;
 namespace AgentMonitor;
 
 /// The only commands this app can ever run.
-public enum Command { AgyDaemon, AgyUsage, ClaudeAuth, ClaudeLogin, ClaudeLogout }
+public enum Command { AgyDaemon, AgyUsage, ClaudeAuth, ClaudeLogout }
 
 public abstract record Outcome
 {
@@ -16,6 +16,9 @@ public abstract record Outcome
 
 public static class Commands
 {
+    /// Shown for the user to run: other apps may not offer Claude sign-in themselves.
+    public const string ClaudeSignIn = "claude auth login";
+
     public static string Tool(this Command c) => c is Command.AgyDaemon or Command.AgyUsage ? "agy" : "claude";
 
     public static string[] Arguments(this Command c) => c switch
@@ -23,7 +26,6 @@ public static class Commands
         Command.AgyDaemon => new[] { "remote-control", "status" },
         Command.AgyUsage => new[] { "usage", "--json" },
         Command.ClaudeAuth => new[] { "auth", "status" },
-        Command.ClaudeLogin => new[] { "auth", "login" },
         _ => new[] { "auth", "logout" },
     };
 
@@ -35,6 +37,7 @@ public static class Commands
         yield return Path.Combine(Paths.Home, ".local", "bin");
         yield return Path.Combine(Paths.Roaming, "npm");
         yield return Path.Combine(Paths.Local, "Microsoft", "WindowsApps");
+        if (!OperatingSystem.IsWindows()) { yield return "/opt/homebrew/bin"; yield return "/usr/local/bin"; }
         foreach (var d in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
             yield return d;
     }
@@ -96,15 +99,6 @@ public static class Commands
         }
         p.WaitForExit();    // lets the output readers finish
         return new Outcome.Output(output.Bytes, errors.Bytes, p.ExitCode);
-    }
-
-    /// Starts `claude auth login`, whose output is discarded. Returns the process, or null if it cannot run.
-    public static Process? StartLogin()
-    {
-        if (Command.ClaudeLogin.StartInfo() is not { } psi) return null;
-        psi.RedirectStandardOutput = psi.RedirectStandardError = psi.RedirectStandardInput = false;
-        try { return Process.Start(psi); }
-        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
     }
 
     /// Output capped at 64 KB.
