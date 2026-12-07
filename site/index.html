@@ -48,6 +48,7 @@
   .bar span { display:block; height:100%; background:var(--accent); }
   .pfoot { display:flex; justify-content:space-between; color:var(--muted); font-size:.75rem; padding:.35rem .25rem 0; border-top:1px solid var(--line); margin-top:.4rem; }
   .pfoot .dot { display:inline-block; margin-right:.35rem; }
+  .pfoot span:last-child { white-space:nowrap; }
   section { border-top:1px solid var(--line); margin-top:3.5rem; padding-top:1.75rem; }
   .grid { display:grid; grid-template-columns:repeat(3,1fr); gap:1.5rem 2rem; }
   .grid p { color:var(--muted); }
@@ -70,6 +71,7 @@
       <div class="get">
         <p id="phone" class="lede" hidden>Open this link on your Mac or Windows computer.</p>
         <a id="download" class="button" href="https://github.com/KingsAndCoffee-dev/agent-monitor/releases">Go to downloads</a>
+        <p class="note"><a href="app/">Open in your browser</a>, with nothing to install.</p>
         <p id="version" class="note" hidden></p>
         <p id="note" class="note" hidden></p>
       </div>
@@ -91,7 +93,9 @@
   </section>
 
   <section id="web">
-    <h2>Web version</h2>
+    <h2>In your browser</h2>
+    <p class="lede"><a href="app/">Open Agent Monitor</a>, then choose your .claude folder. Nothing is installed or uploaded. It shows Claude Code activity, plus Grok and Antigravity files you add.</p>
+    <h2 style="margin-top:1.75rem">Full web version (download)</h2>
     <p class="lede">Prefer a browser tab? Download the web version and open it. It runs on your own computer and shows the same four tabs. It is not a website that holds your data.</p>
     <ul style="margin-top:1rem">
       <li id="row-webmac" hidden><a id="link-webmac">Web version for Mac with Apple Silicon (.zip)</a></li>

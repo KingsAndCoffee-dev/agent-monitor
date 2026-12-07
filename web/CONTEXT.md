@@ -1,9 +1,12 @@
 # Web version: router
 
-A read-only page served by a small program on your own computer. It reuses `windows/Core`; there is no third copy of the parsers.
+Two web versions:
+- **Web link** (`site/app/`, on GitHub Pages): the visitor picks files and the browser reads them. Nothing to install.
+- **Download** (`web/Server/`): a small program on the visitor's computer that reuses `windows/Core` and shows everything.
 
 | Task | Read |
 | --- | --- |
+| The web link page and what it can show | `parts/link.md` |
 | Server, security, the JSON the page gets | `parts/server.md` |
 | Layout, tabs, Simple view | `parts/page.md` |
 | What may be done with each AI | `../providers/CONTEXT.md` |

@@ -12,9 +12,10 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../windows/Core/AgentMonitor.Core.csproj" />
-    <!-- Only these three files can ever be served. -->
+    <!-- Only these four files can ever be served. The look is shared with site/app. -->
     <EmbeddedResource Include="wwwroot/index.html" LogicalName="index.html" />
-    <EmbeddedResource Include="wwwroot/app.css" LogicalName="app.css" />
+    <EmbeddedResource Include="../../site/app/app.css" LogicalName="app.css" />
+    <EmbeddedResource Include="../../site/app/render.js" LogicalName="render.js" />
     <EmbeddedResource Include="wwwroot/app.js" LogicalName="app.js" />
   </ItemGroup>
 </Project>

@@ -1,6 +1,6 @@
 # Page
 
-Files: `web/Server/wwwroot/index.html`, `app.css`, `app.js`. No frameworks and no outside requests.
+Files: `web/Server/wwwroot/index.html`, `app.js`; shared with the web link: `site/app/app.css`, `site/app/render.js`. No frameworks and no outside requests.
 
 - One column, at most 560 px; Simple view 304 px (280 px of content).
 - Colours match `Sources/Theme.swift`. Footer says "Made by Kings & Coffee".

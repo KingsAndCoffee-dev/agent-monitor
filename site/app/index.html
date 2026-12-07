@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- connect-src 'none': this page is not able to upload what you open. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Agent Monitor in your browser</title>
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Agent Monitor</h1>
+    <button id="mode" type="button" aria-pressed="false" hidden>Simple view</button>
+  </header>
+  <p id="problem" role="status" hidden></p>
+
+  <div id="start" class="start">
+    <h2>See your Claude Code activity</h2>
+    <p>Choose your <code>.claude</code> folder in your home folder. It is read here in your browser and is never uploaded.</p>
+    <p>On a Mac, press <code>Cmd + Shift + .</code> in the picker to show it.</p>
+    <div class="actions">
+      <button type="button" class="primary" data-act="choose">Choose folder</button>
+      <button type="button" id="demo">See a demo</button>
+      <button type="button" data-act="file">Add Grok or Antigravity file</button>
+    </div>
+    <p>Chrome and Edge update live. Other browsers show a snapshot. For plan limits and alerts, <a href="../">get the app</a>.</p>
+  </div>
+
+  <div id="open" hidden>
+    <nav id="tabs" aria-label="Agents"></nav>
+    <div id="cards"></div>
+    <div class="actions">
+      <button type="button" data-act="choose">Choose folder</button>
+      <button type="button" data-act="file">Add file</button>
+      <button type="button" id="close">Close</button>
+    </div>
+  </div>
+
+  <input id="folder" type="file" webkitdirectory hidden>
+  <input id="file" type="file" accept=".json,application/json" multiple hidden>
+  <footer><span id="source"></span><span>Made by Kings &amp; Coffee</span></footer>
+</main>
+<script src="render.js"></script>
+<script src="reader.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

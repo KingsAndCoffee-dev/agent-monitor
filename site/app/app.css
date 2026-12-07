@@ -29,3 +29,12 @@ code { background:var(--bg); border-radius:4px; padding:4px 8px; user-select:all
 footer { border-top:1px solid var(--line); padding-top:8px; color:var(--muted); font-size:11px; }
 .accent { background:var(--accent); } .success { background:var(--success); } .warning { background:var(--warning); } .danger { background:var(--danger); }
 p.warning, span.warning { background:none; color:var(--warning); } p.danger, span.danger { background:none; color:var(--danger); }
+.start { background:var(--card); border-radius:8px; padding:14px; display:flex; flex-direction:column; gap:10px; }
+.actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+button.primary { background:var(--accent); color:#06231F; font-weight:700; padding:8px 14px; }
+button.primary:hover { background:var(--accent); filter:brightness(1.1); }
+#open { display:flex; flex-direction:column; gap:10px; flex:1; }
+main > footer { margin-top:auto; }
+/* The credit stays on one line; the status beside it wraps instead. */
+footer span:last-child { white-space:nowrap; margin-left:auto; }
+footer span:first-child { min-width:0; }
