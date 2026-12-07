@@ -8,6 +8,8 @@ final class AppSettings: ObservableObject {
     @Published var refreshSeconds: Int { didSet { defaults.set(refreshSeconds, forKey: "refreshSeconds") } }
     @Published var showAntigravity: Bool { didSet { defaults.set(showAntigravity, forKey: "showAntigravity") } }
     @Published var showClaude: Bool { didSet { defaults.set(showClaude, forKey: "showClaude") } }
+    /// Grok is not an agent, so it can be hidden even when it is the last usage tab.
+    @Published var showGrok: Bool { didSet { defaults.set(showGrok, forKey: "showGrok") } }
     /// The one state behind both the push pin and "Always on top".
     @Published var pinned: Bool { didSet { defaults.set(pinned, forKey: "pinned") } }
     /// Compact panel: status, usage bar and reset time only.
@@ -17,7 +19,7 @@ final class AppSettings: ObservableObject {
 
     init() {
         defaults.register(defaults: ["refreshSeconds": 5, "showAntigravity": true,
-                                     "showClaude": true, "pinned": true,
+                                     "showClaude": true, "showGrok": true, "pinned": true,
                                      "simpleView": false])
         let saved = defaults.integer(forKey: "refreshSeconds")
         refreshSeconds = Self.intervals.contains(saved) ? saved : 5
@@ -25,6 +27,7 @@ final class AppSettings: ObservableObject {
         let claude = defaults.bool(forKey: "showClaude")
         showAntigravity = agy || !claude
         showClaude = claude || !agy
+        showGrok = defaults.bool(forKey: "showGrok")
         pinned = defaults.bool(forKey: "pinned")
         simpleView = defaults.bool(forKey: "simpleView")
     }

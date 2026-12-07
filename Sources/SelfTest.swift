@@ -81,6 +81,8 @@ enum SelfTest {
         simpleViewTest(check)
         recentActivityTests(check)
         projectTests(check)
+        tokenTests(check)
+        grokStatusTests(check)
         return ok
     }
 
@@ -362,25 +364,26 @@ enum SelfTest {
 
         // Window layout tokens and width-threshold state stay intact.
         check("layout tokens preserved",
-              Theme.simpleMin == NSSize(width: 250, height: 80)
+              Theme.simpleMin == NSSize(width: 280, height: 80)
+              && Theme.simpleWidth == Theme.simpleMin.width
               && Theme.panelMin == NSSize(width: 320, height: 260)
-              && Theme.wideSplitWidth == 1400
+              && Theme.panelMaxWidth == 560
               && Theme.daemonLogUpdatedMinWidth == 380)
 
         let layout = PanelLayoutState(initialWidth: 280)
-        var layoutOK = !layout.isWide && !layout.showLogUpdated
+        var layoutOK = !layout.showLogUpdated
         layout.update(width: 379)
-        layoutOK = layoutOK && !layout.isWide && !layout.showLogUpdated
+        layoutOK = layoutOK && !layout.showLogUpdated
         layout.update(width: 380)
-        layoutOK = layoutOK && !layout.isWide && layout.showLogUpdated
-        layout.update(width: 1399)
-        layoutOK = layoutOK && !layout.isWide && layout.showLogUpdated
-        layout.update(width: 1400)
-        layoutOK = layoutOK && layout.isWide && layout.showLogUpdated
+        layoutOK = layoutOK && layout.showLogUpdated
+        layout.update(width: 559)
+        layoutOK = layoutOK && layout.showLogUpdated
+        layout.update(width: 560)
+        layoutOK = layoutOK && layout.showLogUpdated
         layout.update(width: 0) // transient zero width does not reset layout flags
-        layoutOK = layoutOK && layout.isWide && layout.showLogUpdated
+        layoutOK = layoutOK && layout.showLogUpdated
         layout.update(width: 320)
-        layoutOK = layoutOK && !layout.isWide && !layout.showLogUpdated
+        layoutOK = layoutOK && !layout.showLogUpdated
         check("panel layout width thresholds", layoutOK)
 
         // Project path & Claude folder normalization match the same repo.
@@ -694,5 +697,84 @@ enum SelfTest {
                                       claude: ClaudeFiles())
               == [JobOutcome(id: "\(Provider.antigravity.rawValue)-x", agent: .antigravity,
                              failed: true, finished: now)])
+    }
+
+    private static func tokenTests(_ check: (String, Bool) -> Void) {
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let now = Date()
+        let stamp = iso.string(from: now), old = iso.string(from: now.addingTimeInterval(-3 * 86_400))
+        func reply(_ id: String, _ at: String, out: Int) -> String {
+            #"{"type":"assistant","timestamp":"\#(at)","message":{"id":"\#(id)","content":[{"type":"text","text":"secret"}],"#
+            + #""usage":{"input_tokens":10,"output_tokens":\#(out),"cache_read_input_tokens":100}}}"#
+        }
+        let user = #"{"type":"user","timestamp":"\#(stamp)","message":{"content":"hi \"usage\" assistant"}}"#
+        let usage = Parse.replyUsage([reply("m1", stamp, out: 5), reply("m1", stamp, out: 7), user].joined(separator: "\n"))
+        check("reply usage reads assistant lines only", usage.count == 2 && usage.allSatisfy { $0.id == "m1" })
+        check("reply usage keeps token counts", usage.last?.tokens == Tokens(input: 10, output: 7, cacheRead: 100))
+
+        check("result head is recognised",
+              Parse.looksLikeClaudeResult(Data(#"{ "type": "result", "subtype": "success""#.utf8))
+              && Parse.looksLikeClaudeResult(Data(#"{"type":"result","is_error":false"#.utf8)))
+        check("other JSON is not a result",
+              !Parse.looksLikeClaudeResult(Data(#"{"lastBreak":1}"#.utf8))
+              && !Parse.looksLikeClaudeResult(Data(#"[{"type":"result"}]"#.utf8)))
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("agent-monitor-selftest-\(getpid())")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("s.jsonl")
+        func write(_ text: String) {
+            try? text.write(to: file, atomically: false, encoding: .utf8)
+        }
+        func append(_ text: String) {
+            guard let h = try? FileHandle(forWritingTo: file) else { return }
+            _ = try? h.seekToEnd()
+            h.write(Data(text.utf8))
+            try? h.close()
+        }
+        let ledger = TokenLedger()
+        func total() -> Int? {
+            guard let f = Files.info(file.path) else { return nil }
+            return ledger.update([f], now: now)[f.path]?.total
+        }
+        write(reply("a", old, out: 50) + "\n" + reply("b", stamp, out: 5) + "\n" + reply("b", stamp, out: 9) + "\n")
+        check("ledger counts today's replies once each", total() == 10 + 9 + 100)
+        append(reply("c", stamp, out: 1))
+        check("ledger waits for a whole line", total() == 119)
+        append("\n" + reply("c", stamp, out: 2) + "\n")
+        check("ledger reads only what was added", total() == 119 + 112)
+        write(reply("d", stamp, out: 3) + "\n")
+        check("ledger starts over when a file is replaced", total() == 113)
+        let quiet = dir.appendingPathComponent("quiet.jsonl")
+        try? (reply("e", old, out: 4) + "\n").write(to: quiet, atomically: false, encoding: .utf8)
+        check("ledger drops sessions with no tokens today",
+              Files.info(quiet.path).map { ledger.update([$0], now: now).isEmpty } ?? false)
+    }
+
+    private static func grokStatusTests(_ check: (String, Bool) -> Void) {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func reading(_ source: GrokReading.Source) -> GrokReading {
+            GrokReading(source: source, plan: "SuperGrok", percentUsed: 40, reset: nil, creditsUsd: nil,
+                        updated: now, staleAfter: now.addingTimeInterval(3_600))
+        }
+        var state = GrokUsageState()
+        check("grok status before any data", state.sourceText(now: now) == "No usage data yet")
+        state.apply(.reading(reading(.file)), cache: nil, now: now)
+        check("grok status names the file", state.sourceText(now: now) == "Usage file"
+              && state.statusColor(now: now) == Theme.success)
+        check("grok status says stale once past staleAfter",
+              state.sourceText(now: now.addingTimeInterval(7_200)) == "Usage file, stale"
+              && state.statusColor(now: now.addingTimeInterval(7_200)) == Theme.warning)
+        state.apply(.failed("it could not be parsed"), cache: nil, now: now)
+        check("grok status keeps old values, marked stale, after a failed read",
+              state.sourceText(now: now) == "Usage file, stale" && state.warning != nil)
+        var cacheOnly = GrokUsageState()
+        cacheOnly.apply(.missing, cache: reading(.cache), now: now)
+        check("grok status names the cache", cacheOnly.sourceText(now: now) == "Grok Bot cache")
+        var failedEmpty = GrokUsageState()
+        failedEmpty.apply(.failed("it could not be read"), cache: nil, now: now)
+        check("grok status with only a failure", failedEmpty.sourceText(now: now) == "No usage data"
+              && failedEmpty.statusColor(now: now) == Theme.warning)
     }
 }

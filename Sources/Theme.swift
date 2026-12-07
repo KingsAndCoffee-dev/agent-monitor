@@ -12,12 +12,14 @@ enum Theme {
     static let warning = Color(hex: 0xE0B44A)
     static let danger = Color(hex: 0xE0616A)
 
-    // Smallest window sizes. There is no maximum beyond the screen.
+    // Smallest window sizes. Height can grow to the screen; width stops at one column.
     static let panelMin = NSSize(width: 320, height: 260)
-    static let simpleMin = NSSize(width: 250, height: 80)
+    /// Simple view has one fixed width; only its height changes.
+    static let simpleWidth: CGFloat = 280
+    static let simpleMin = NSSize(width: simpleWidth, height: 80)
     static let settingsMin = NSSize(width: 360, height: 320)
-    /// Width at which tabs switch to three independently scrolling columns.
-    static let wideSplitWidth: CGFloat = 1400
+    /// Widest the panel can be: one column of cards, never side by side.
+    static let panelMaxWidth: CGFloat = 560
     /// Minimum width to show the trailing "Log <time>" timestamp in the bottom daemon bar.
     static let daemonLogUpdatedMinWidth: CGFloat = 380
 

@@ -134,21 +134,19 @@ final class Accounts: ObservableObject {
     func schedule(every seconds: Int) {
         timer?.invalidate()
         let t = Timer(timeInterval: TimeInterval(seconds), repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.readGrok()
-                self?.refreshIfDue()
-            }
+            Task { @MainActor in self?.refreshIfDue() }
         }
         t.tolerance = 1
         RunLoop.main.add(t, forMode: .common)
         timer = t
-        readGrok()
         refreshIfDue()
     }
 
+    /// The Grok files are local, so they are read every time while the Grok tab is shown.
     /// `agy usage` uses the network, so the normal refresh runs it at most every 2 minutes.
-    /// `evenIfHidden` is for Settings, which lists the account when its tab is off.
+    /// `evenIfHidden` is for Settings, which lists every account even when its tab is off.
     func refreshIfDue(evenIfHidden: Bool = false) {
+        if settings.showGrok || evenIfHidden { readGrok() }
         guard settings.showAntigravity || evenIfHidden, !readingUsage, polls[.antigravity] == nil,
               Date().timeIntervalSince(lastUsageRead) >= Self.usageInterval else { return }
         readingUsage = true     // set now, so a second call cannot start another read

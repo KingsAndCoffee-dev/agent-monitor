@@ -43,10 +43,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let frameName = "AgentMonitorPanel"     // AppKit saves this frame in UserDefaults
     static let showNote = Notification.Name("local.agentmonitor.show")
     private let defaultSize = NSSize(width: 340, height: 360)
-    private let simpleWidth: CGFloat = 280
     private let detailedSizeKey = "detailedPanelSize"     // restored when Simple view is turned off
     private var panelIsSimple = false                     // the mode the window is sized for
-    private var latestSimpleOverflow: CGFloat = 0         // applied when not live-resizing below 1400 pt
+    private var simpleTargetHeight: CGFloat?              // the height Simple view's content wants
+    private var pendingFit: DispatchWorkItem?
     private var panel: MonitorPanel!
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
@@ -121,6 +121,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.accounts.refreshIfDue()
             }
             .store(in: &subscriptions)
+        settings.$showGrok.removeDuplicates().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.accounts.refreshIfDue() }
+            .store(in: &subscriptions)
         settings.$simpleView.removeDuplicates().receive(on: DispatchQueue.main)
             .sink { [weak self] simple in
                 self?.applyViewMode(simple)
@@ -135,10 +138,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard simple != panelIsSimple else { return }
         if simple { defaults.set(NSStringFromSize(panel.frame.size), forKey: detailedSizeKey) }
         panelIsSimple = simple
-        latestSimpleOverflow = 0
-        panel.minSize = simple ? Theme.simpleMin : Theme.panelMin
+        cancelSimpleHeightFit()
+        Self.applySizeLimits(to: panel, simple: simple)
         // The height follows the content once SwiftUI has laid it out.
-        resizePanel(to: simple ? NSSize(width: simpleWidth, height: panel.frame.height) : detailedSize())
+        resizePanel(to: simple ? NSSize(width: Theme.simpleWidth, height: panel.frame.height) : detailedSize())
     }
 
     private func detailedSize() -> NSSize {
@@ -146,32 +149,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return saved.width > 0 && saved.height > 0 ? saved : defaultSize
     }
 
+    // The bottom edge follows Simple view's content after a short pause, then eases
+    // into place, so a change reads as deliberate instead of a jump.
+    private static let fitDelay: TimeInterval = 0.3             // content changed
+    private static let fitDelayAfterDrag: TimeInterval = 0.8    // the user let go of an edge
+    private static let fitDuration: TimeInterval = 0.4
+
+    /// `overflow` is measured against the current height, so the target is fixed now:
+    /// it stays right even if the panel moves before the fit runs.
     private func fitSimpleHeight(by overflow: CGFloat) {
-        latestSimpleOverflow = overflow
-        // Not during SwiftUI's layout pass, which would re-enter it.
-        DispatchQueue.main.async { [weak self] in
-            self?.applySimpleHeightFit()
-        }
+        guard panelIsSimple else { return }
+        simpleTargetHeight = panel.frame.height + overflow
+        scheduleSimpleHeightFit(after: Self.fitDelay)
+    }
+
+    private func scheduleSimpleHeightFit(after delay: TimeInterval) {
+        pendingFit?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.applySimpleHeightFit() }
+        pendingFit = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func cancelSimpleHeightFit() {
+        pendingFit?.cancel()
+        pendingFit = nil
+        simpleTargetHeight = nil
     }
 
     private func applySimpleHeightFit() {
-        guard panelIsSimple, panel.frame.width < Theme.wideSplitWidth else {
-            latestSimpleOverflow = 0
-            return
-        }
-        guard !panel.inLiveResize, abs(latestSimpleOverflow) >= 1 else { return }
-        let overflow = latestSimpleOverflow
-        latestSimpleOverflow = 0
-        resizePanel(to: NSSize(width: panel.frame.width,
-                               height: panel.frame.height + overflow))
+        pendingFit = nil
+        guard panelIsSimple, let target = simpleTargetHeight else { return }
+        if panel.inLiveResize { return }    // retried when the drag ends
+        guard abs(target - panel.frame.height) >= 1 else { return }
+        simpleTargetHeight = nil
+        resizePanel(to: NSSize(width: panel.frame.width, height: target), eased: true)
     }
 
-    /// Keeps the top-left corner where it is.
-    private func resizePanel(to size: NSSize) {
+    /// Keeps the top-left corner where it is. `eased` animates the change, unless
+    /// Reduce Motion is on.
+    private func resizePanel(to size: NSSize, eased: Bool = false) {
         let old = panel.frame
-        let next = NSRect(x: old.minX, y: old.maxY - size.height, width: size.width, height: size.height)
-        panel.setFrame(clamp(next), display: true)
-        panel.saveFrame(usingName: frameName)
+        let next = clamp(NSRect(x: old.minX, y: old.maxY - size.height, width: size.width, height: size.height))
+        guard eased, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            panel.setFrame(next, display: true)
+            panel.saveFrame(usingName: frameName)
+            return
+        }
+        let panel: NSPanel = self.panel, name = frameName
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = Self.fitDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            panel.animator().setFrame(next, display: true)
+        }, completionHandler: {
+            panel.saveFrame(usingName: name)
+        })
     }
 
     /// Opening the app again (Finder, Spotlight, Dock) shows the panel.
@@ -194,7 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         p.standardWindowButton(.miniaturizeButton)?.isHidden = true
         p.standardWindowButton(.zoomButton)?.isHidden = true
         panelIsSimple = settings.simpleView
-        p.minSize = panelIsSimple ? Theme.simpleMin : Theme.panelMin
+        Self.applySizeLimits(to: p, simple: panelIsSimple)
         p.title = "Agent Monitor"
         p.isOpaque = false
         p.backgroundColor = .clear
@@ -230,7 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         p.setFrameAutosaveName(frameName)
         NotificationCenter.default.publisher(for: NSWindow.didEndLiveResizeNotification, object: p)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.applySimpleHeightFit() }
+            .sink { [weak self] _ in self?.scheduleSimpleHeightFit(after: Self.fitDelayAfterDrag) }
             .store(in: &subscriptions)
         panel = p
     }
@@ -281,7 +312,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Restores the default size, keeping the top-left corner where it is.
     private func resetPanelSize() {
         defaults.removeObject(forKey: detailedSizeKey)
-        resizePanel(to: panelIsSimple ? NSSize(width: simpleWidth, height: panel.frame.height) : defaultSize)
+        resizePanel(to: panelIsSimple ? NSSize(width: Theme.simpleWidth, height: panel.frame.height) : defaultSize)
+    }
+
+    /// Simple view: the width is fixed, so only the top and bottom edges resize.
+    /// Detailed view: from `Theme.panelMin` up to one column wide. Height is free in both.
+    private static func applySizeLimits(to panel: NSPanel, simple: Bool) {
+        panel.minSize = simple ? Theme.simpleMin : Theme.panelMin
+        panel.maxSize = NSSize(width: simple ? Theme.simpleWidth : Theme.panelMaxWidth,
+                               height: .greatestFiniteMagnitude)
     }
 
     /// Keep the panel on a connected display. A saved frame can land on a
@@ -292,8 +331,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ?? NSScreen.main?.visibleFrame
             ?? NSRect(x: 80, y: 80, width: defaultSize.width + 32, height: defaultSize.height + 32)
         let least = panelIsSimple ? Theme.simpleMin : Theme.panelMin
-        // Up to the whole visible screen, so a maximized panel keeps its size.
-        frame.size.width = min(max(frame.size.width, least.width), max(least.width, v.width))
+        // Simple view: its one width. Detailed: one column wide at most. Both: up to the screen tall.
+        let widest = panelIsSimple ? Theme.simpleWidth : Theme.panelMaxWidth
+        frame.size.width = min(max(frame.size.width, least.width), max(least.width, min(v.width, widest)))
         frame.size.height = min(max(frame.size.height, least.height), max(least.height, v.height))
         if frame.maxX > v.maxX { frame.origin.x = v.maxX - frame.width }
         if frame.maxY > v.maxY { frame.origin.y = v.maxY - frame.height }

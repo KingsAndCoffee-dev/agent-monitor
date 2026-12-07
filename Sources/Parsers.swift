@@ -70,7 +70,8 @@ struct Transcript: Equatable {
     var lastActivity: Date?
     var lastProgress: Date?
     var model: String?
-    var tokens: Tokens?
+    var tokens: Tokens?         // the tail that was read
+    var todayTokens: Tokens?    // the whole session today, from TokenLedger
     var projectKey: String?
     var projectName: String?
     var pendingToolUse = false
@@ -729,6 +730,43 @@ enum Parse {
         default: label = name.isEmpty ? "Working" : "Using \(oneLine(name, max: 24))"
         }
         return (label, nil, sig)
+    }
+
+    // MARK: Token use today
+
+    /// Only what counting tokens needs: when, which reply, and its usage. No text.
+    private struct UsageLine: Decodable {
+        struct Message: Decodable {
+            var id: String?
+            var usage: TranscriptLine.Usage?
+        }
+        var timestamp: String?
+        var type: String?
+        var message: Message?
+    }
+
+    /// Replies with usage in whole transcript lines. One reply spans several lines with
+    /// the same id, so callers keep the last per id. A reply without an id uses its time.
+    static func replyUsage(_ text: String) -> [(id: String, date: Date, tokens: Tokens)] {
+        let decoder = JSONDecoder()
+        var out: [(id: String, date: Date, tokens: Tokens)] = []
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true)
+        where line.contains("\"usage\"") && line.contains("\"assistant\"") {
+            guard let l = try? decoder.decode(UsageLine.self, from: Data(line.utf8)),
+                  l.type == "assistant", let u = l.message?.usage,
+                  let stamp = l.timestamp, let date = iso.date(from: stamp) else { continue }
+            let tokens = Tokens(input: u.input_tokens ?? 0, output: u.output_tokens ?? 0,
+                                cacheRead: u.cache_read_input_tokens ?? 0,
+                                cacheWrite: u.cache_creation_input_tokens ?? 0)
+            out.append((l.message?.id ?? stamp, date, tokens))
+        }
+        return out
+    }
+
+    /// True when the start of a file looks like a `claude -p --output-format json` result.
+    static func looksLikeClaudeResult(_ head: Data) -> Bool {
+        let compact = String(decoding: head, as: UTF8.self).filter { !$0.isWhitespace }
+        return compact.hasPrefix("{") && compact.contains("\"type\":\"result\"")
     }
 
     static func auth(_ data: Data) -> AuthStatus? { try? JSONDecoder().decode(AuthStatus.self, from: data) }

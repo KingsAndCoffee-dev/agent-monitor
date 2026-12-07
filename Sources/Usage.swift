@@ -217,6 +217,13 @@ struct GrokUsageState: Equatable {
         return kept || now >= reading.staleAfter || (reading.source == .file && warning != nil)
     }
 
+    /// Where the shown values came from and whether they are stale, for Settings.
+    func sourceText(now: Date) -> String {
+        guard let reading else { return warning == nil ? "No usage data yet" : "No usage data" }
+        let source = reading.source == .file ? "Usage file" : "Grok Bot cache"
+        return isStale(now: now) ? source + ", stale" : source
+    }
+
     /// The fresher source wins. The cache has no bots or sharing flag, so those
     /// still come from the file while it is current.
     static func choose(file: GrokReading?, cache: GrokReading?, fileFailed: Bool = false,

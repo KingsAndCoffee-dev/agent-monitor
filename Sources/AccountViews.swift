@@ -72,6 +72,14 @@ struct ClaudeAccountCard: View {
 }
 
 /// Grok is not a monitored agent: no sign-in, status, or toggle, only usage.
+extension GrokUsageState {
+    /// The Grok tab dot and the Settings row: green fresh, amber stale or failing, gray no data.
+    func statusColor(now: Date) -> Color {
+        if warning != nil || isStale(now: now) { return Theme.warning }
+        return reading == nil ? Theme.muted : Theme.success
+    }
+}
+
 struct GrokUsageCard: View {
     let state: GrokUsageState
     let now: Date

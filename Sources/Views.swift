@@ -22,25 +22,21 @@ private struct PanelWidthKey: PreferenceKey {
 
 /// Tracks width-threshold layout flags without @State (whose macro plugin CLT does not ship).
 final class PanelLayoutState: ObservableObject {
-    @Published private(set) var isWide: Bool
     @Published private(set) var showLogUpdated: Bool
 
     init(initialWidth: CGFloat = 0) {
-        self.isWide = initialWidth >= Theme.wideSplitWidth
         self.showLogUpdated = initialWidth >= Theme.daemonLogUpdatedMinWidth
     }
 
     func update(width: CGFloat) {
         guard width > 0 else { return }
-        let wide = width >= Theme.wideSplitWidth
-        if wide != isWide { isWide = wide }
         let showLog = width >= Theme.daemonLogUpdatedMinWidth
         if showLog != showLogUpdated { showLogUpdated = showLog }
     }
 }
 
 enum MonitorTab: String, CaseIterable {
-    case antigravity = "Antigravity", claude = "Claude Code", projects = "Projects"
+    case antigravity = "Antigravity", claude = "Claude Code", grok = "Grok", projects = "Projects"
 }
 
 struct RootView: View {
@@ -64,13 +60,14 @@ struct RootView: View {
             switch $0 {
             case .antigravity: return settings.showAntigravity
             case .claude: return settings.showClaude
+            case .grok: return settings.showGrok
             case .projects: return true
             }
         }
     }
 
     private var visibleAgentTabs: [MonitorTab] {
-        visibleTabs.filter { $0 != .projects }
+        visibleTabs.filter { $0 == .antigravity || $0 == .claude }
     }
 
     /// The saved choice, unless that tab is now hidden.
@@ -89,13 +86,7 @@ struct RootView: View {
                     showAntigravity: settings.showAntigravity, showClaude: settings.showClaude)
                 VStack(spacing: 0) {
                     if settings.simpleView {
-                        if layout.isWide {
-                            simpleWideBody(snapshot: snapshot, now: now)
-                        } else {
-                            simpleCompactBody(snapshot: snapshot, now: now)
-                        }
-                    } else if layout.isWide {
-                        detailWideBody(snapshot: snapshot, now: now)
+                        simpleBody(snapshot: snapshot, now: now)
                     } else {
                         tabBar(snapshot: snapshot)
                         detailBody(snapshot: snapshot, now: now)
@@ -126,6 +117,7 @@ struct RootView: View {
         switch t {
         case .antigravity: return Theme.color(store.agyStatus)
         case .claude: return Theme.color(store.claudeStatus)
+        case .grok: return accounts.grok.statusColor(now: Date())
         case .projects:
             if snapshot.warnings.contains(where: { $0.severity == .danger }) { return Theme.danger }
             if !snapshot.warnings.isEmpty { return Theme.warning }
@@ -133,30 +125,21 @@ struct RootView: View {
         }
     }
 
-    /// Narrow detailed view: one active tab at a time.
+    /// Detailed view: one tab at a time, cards in a single column.
     private func detailBody(snapshot: ProjectsSnapshot, now: Date) -> some View {
         ScrollView {
             VStack(spacing: 6) {
-                GrokUsageCard(state: accounts.grok, now: now)
                 switch shownTab {
                 case .antigravity:
-                    SideBySide(columnWidth: 280) {
-                        AgyUsageCard(account: accounts[.antigravity], signIn: { accounts.signIn(.antigravity) })
-                        VStack(spacing: 6) {
-                            AgyView(store: store, warnings: snapshot.warnings(for: .antigravity))
-                        }
-                    }
+                    AgyUsageCard(account: accounts[.antigravity], signIn: { accounts.signIn(.antigravity) })
+                    AgyView(store: store, warnings: snapshot.warnings(for: .antigravity))
                 case .claude:
-                    SideBySide(columnWidth: 280) {
-                        ClaudeAccountCard(account: accounts[.claude], signIn: { accounts.signIn(.claude) })
-                        VStack(spacing: 6) {
-                            ClaudeView(store: store, warnings: snapshot.warnings(for: .claude))
-                        }
-                    }
+                    ClaudeAccountCard(account: accounts[.claude], signIn: { accounts.signIn(.claude) })
+                    ClaudeView(store: store, warnings: snapshot.warnings(for: .claude))
+                case .grok:
+                    GrokUsageCard(state: accounts.grok, now: now)
                 case .projects:
-                    VStack(spacing: 6) {
-                        ProjectsView(snapshot: snapshot)
-                    }
+                    ProjectsView(snapshot: snapshot)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -165,90 +148,12 @@ struct RootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Wide detailed view (>= 1400 pt): visible columns side by side, each scrolling independently.
-    private func detailWideBody(snapshot: ProjectsSnapshot, now: Date) -> some View {
-        HStack(alignment: .top, spacing: 0) {
-            ForEach(Array(visibleTabs.enumerated()), id: \.element) { idx, col in
-                if idx > 0 {
-                    Rectangle().fill(Theme.highlight.opacity(0.45)).frame(width: 1).frame(maxHeight: .infinity)
-                }
-                VStack(alignment: .leading, spacing: 0) {
-                    columnHeader(col, snapshot: snapshot)
-                    ScrollView {
-                        VStack(spacing: 6) {
-                            if idx == 0 { GrokUsageCard(state: accounts.grok, now: now) }
-                            switch col {
-                            case .antigravity:
-                                AgyUsageCard(account: accounts[.antigravity], signIn: { accounts.signIn(.antigravity) })
-                                AgyView(store: store, warnings: snapshot.warnings(for: .antigravity))
-                            case .claude:
-                                ClaudeAccountCard(account: accounts[.claude], signIn: { accounts.signIn(.claude) })
-                                ClaudeView(store: store, warnings: snapshot.warnings(for: .claude))
-                            case .projects:
-                                ProjectsView(snapshot: snapshot)
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(8)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func columnHeader(_ col: MonitorTab, snapshot: ProjectsSnapshot) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(dotColor(for: col, snapshot: snapshot)).frame(width: 6, height: 6)
-            Text(col.rawValue).font(.callout.weight(.semibold))
-            Spacer()
-        }
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 26)
-        .background(Theme.glass)
-    }
-
-    /// Wide Simple view (>= 1400 pt): independently scrolling columns for each visible agent plus Projects.
-    private func simpleWideBody(snapshot: ProjectsSnapshot, now: Date) -> some View {
-        HStack(alignment: .top, spacing: 0) {
-            ForEach(Array(visibleTabs.enumerated()), id: \.element) { idx, col in
-                if idx > 0 {
-                    Rectangle().fill(Theme.highlight.opacity(0.45)).frame(width: 1).frame(maxHeight: .infinity)
-                }
-                VStack(alignment: .leading, spacing: 0) {
-                    columnHeader(col, snapshot: snapshot)
-                    ScrollView {
-                        VStack(spacing: 6) {
-                            if idx == 0 { GrokUsageCard(state: accounts.grok, now: now, compact: true) }
-                            switch col {
-                            case .antigravity:
-                                simpleAgentCard(for: .antigravity, snapshot: snapshot, now: now)
-                            case .claude:
-                                simpleAgentCard(for: .claude, snapshot: snapshot, now: now)
-                            case .projects:
-                                SimpleProjectsCard(snapshot: snapshot, compact: false)
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(8)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    /// Compact Simple view (< 1400 pt): stable vertical stack that auto-fits height via OverflowKey.
-    private func simpleCompactBody(snapshot: ProjectsSnapshot, now: Date) -> some View {
+    /// Simple view: one stack whose height follows its content via OverflowKey.
+    private func simpleBody(snapshot: ProjectsSnapshot, now: Date) -> some View {
         GeometryReader { viewport in
             ScrollView {
                 VStack(spacing: 6) {
-                    GrokUsageCard(state: accounts.grok, now: now, compact: true)
+                    if settings.showGrok { GrokUsageCard(state: accounts.grok, now: now, compact: true) }
                     ForEach(visibleAgentTabs, id: \.self) { t in
                         simpleAgentCard(for: t, snapshot: snapshot, now: now)
                     }
@@ -415,7 +320,7 @@ struct ClaudeView: View {
                 Row("Duration", Fmt.duration(s.started.flatMap { b in s.lastActivity?.timeIntervalSince(b) }))
                 Row("ID", s.id)
                 Row("Model", s.model ?? notAvailable)
-                Row("Recent tokens", Fmt.count(s.tokens?.total))
+                Row("Tokens today", Fmt.count(s.todayTokens?.total))
             } else {
                 Row("Started", Fmt.time(run?.started))
                 Row("Duration", Fmt.duration(run?.duration))
@@ -427,6 +332,11 @@ struct ClaudeView: View {
         }
         Card {
             Row("Account", store.commands.authText)
+            Row("Tokens today, \(c.todaySessions) sessions", Fmt.count(c.todayTokens?.total), Theme.accent)
+            if let t = c.todayTokens {
+                Row("In / out / cache",
+                    "\(Fmt.count(t.input)) / \(Fmt.count(t.output)) / \(Fmt.count(t.cacheRead + t.cacheWrite))")
+            }
             Row("Cost today (saved runs)", Fmt.cost(c.todayCost), Theme.accent)
             Row("Cost, \(c.runs.count) listed runs", Fmt.cost(c.totalCost))
             Row("Tokens, \(c.runs.count) listed runs", Fmt.count(c.totalTokens?.total))
@@ -442,11 +352,11 @@ struct ClaudeView: View {
         }
         if !c.transcripts.isEmpty {
             Card {
-                Text("Recent sessions (tail of transcript)").foregroundColor(Theme.muted)
+                Text("Recent sessions (tokens today)").foregroundColor(Theme.muted)
                 ForEach(Array(c.transcripts.prefix(5)), id: \.id) { s in
                     let label = [Fmt.time(s.modified), s.projectName, s.model ?? notAvailable]
                         .compactMap { $0 }.joined(separator: "  ")
-                    Row(label, Fmt.count(s.tokens?.total))
+                    Row(label, Fmt.count(s.todayTokens?.total))
                 }
             }
         }
@@ -715,6 +625,11 @@ struct DaemonStatusBar: View {
                         .truncationMode(.tail)
                         .layoutPriority(1)
                 }
+                Text("Made by Kings & Coffee")
+                    .foregroundColor(Theme.muted)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .layoutPriority(3)
             }
             .font(.caption)
             .padding(.horizontal, 10)
@@ -797,20 +712,6 @@ struct WarningRow: View {
 // MARK: Pieces
 
 /// Equal columns when each can have `columnWidth`, otherwise one stack.
-struct SideBySide<Content: View>: View {
-    let columnWidth: CGFloat
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        // The fixed ideal width keeps long one-line values from deciding the layout.
-        let columns = Group { content }.frame(idealWidth: columnWidth, maxWidth: .infinity)
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 6) { columns }
-            VStack(spacing: 6) { columns }
-        }
-    }
-}
-
 struct Row: View {
     let label: String, value: String, color: Color
     init(_ label: String, _ value: String, _ color: Color = Theme.text) {

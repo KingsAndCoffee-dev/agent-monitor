@@ -22,8 +22,9 @@ struct SettingsView: View {
                 Card { general }
                 heading("Accounts")
                 ForEach(Provider.allCases, id: \.self) { p in Card { account(p) } }
+                Card { grokAccount }
                 Text("Claude sign-in opens your default browser; Antigravity sign-in opens Terminal running agy. "
-                     + "Agent Monitor never sees your password.")
+                     + "Grok has no sign-in here. Agent Monitor never sees your password.")
                     .foregroundColor(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 heading("Error log")
                 Card { errorLog }
@@ -63,12 +64,14 @@ struct SettingsView: View {
             }
             .labelsHidden().pickerStyle(.segmented).fixedSize()
         }
-        Text("Antigravity usage is read at most every 2 minutes.").foregroundColor(Theme.muted)
+        Text("Antigravity usage is read at most every 2 minutes; Grok usage at every refresh.")
+            .foregroundColor(Theme.muted).fixedSize(horizontal: false, vertical: true)
         // The last visible tab cannot be switched off.
         toggle("Show Antigravity tab", $settings.showAntigravity)
             .disabled(settings.showAntigravity && !settings.showClaude)
         toggle("Show Claude tab", $settings.showClaude)
             .disabled(settings.showClaude && !settings.showAntigravity)
+        toggle("Show Grok tab", $settings.showGrok)
         toggle("Launch at login", Binding(get: { settings.launchAtLogin },
                                           set: { settings.setLaunchAtLogin($0) }))
         if settings.launchAtLogin && !FileManager.default.isExecutableFile(atPath: LaunchAgent.installedExecutable) {
@@ -99,6 +102,24 @@ struct SettingsView: View {
         if p == .antigravity {
             Text("To sign out, use the Antigravity app.").foregroundColor(Theme.muted)
         }
+    }
+
+    /// Grok has nothing to sign in to: it shows where its usage comes from instead.
+    @ViewBuilder private var grokAccount: some View {
+        let g = accounts.grok, now = Date()
+        HStack {
+            Text("Grok").font(.callout.weight(.medium))
+            Spacer()
+            Circle().fill(g.statusColor(now: now)).frame(width: 7, height: 7)
+            Text(g.sourceText(now: now))
+        }
+        if let message = g.warning { WarningRow(message: message) }
+        if let r = g.reading {
+            Text("Updated \(Fmt.ago(r.updated, now: now))").foregroundColor(Theme.muted)
+        }
+        Text("Read from ~/Library/Application Support/AgentMonitor/grok-usage.json, "
+             + "or Grok Bot's weekly-usage cache when that is newer.")
+            .foregroundColor(Theme.muted).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
     }
 
     @ViewBuilder private var errorLog: some View {

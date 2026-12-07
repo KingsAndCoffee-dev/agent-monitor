@@ -142,6 +142,23 @@ enum Files {
         }
     }
 
+    /// Up to `bytes` from `offset` on. For reading only what a file gained since last time.
+    static func read(_ f: FileInfo, from offset: UInt64, upTo bytes: Int) -> Data? {
+        let h: FileHandle
+        do { h = try FileHandle(forReadingFrom: URL(fileURLWithPath: f.path)) } catch {
+            report(error, "cannot open", f.path)
+            return nil
+        }
+        defer { try? h.close() }
+        do {
+            try h.seek(toOffset: offset)
+            return try h.read(upToCount: bytes) ?? Data()
+        } catch {
+            report(error, "cannot read", f.path)
+            return nil
+        }
+    }
+
     /// Logs a result file that is not JSON at all. A very new one may still be
     /// being written, so it is left alone.
     static func checkJSON(_ data: Data, _ f: FileInfo) {
@@ -190,6 +207,8 @@ struct ClaudeFiles: Equatable {
     var runs: [ClaudeRun] = []          // newest first, at most 5
     var todayCost: Double?
     var transcripts: [Transcript] = []  // newest first, at most 10 (up to 2 per project)
+    var todayTokens: Tokens?            // every Claude Code session today, not just the listed ones
+    var todaySessions = 0
     var running = false
 
     /// Show whichever source is newer; a live session always wins.
@@ -238,6 +257,7 @@ final class Store: ObservableObject {
     private let agyLogs = ParseCache<AgyLog>()
     private let claudeRuns = ParseCache<ClaudeRun>()
     private let transcripts = ParseCache<Transcript>()
+    private let tokenLedger = TokenLedger()
 
     // MARK: Status
 
@@ -324,10 +344,29 @@ final class Store: ObservableObject {
         return out
     }
 
+    /// Headless `claude -p --output-format json` results, newest first: `/tmp/claude-*.json`
+    /// (which covers "claude-stdout*.json"), plus results saved by sandboxed jobs, which may
+    /// only write in /tmp/claude, /tmp/claude-<uid> and the temporary folder. Files there
+    /// count only if they start like a result.
+    static func claudeResultFiles() -> [FileInfo] {
+        var files = Files.list("/tmp") { $0.hasPrefix("claude-") && $0.hasSuffix(".json") }
+        let sandboxed: [(dir: String, match: (String) -> Bool)] = [
+            ("/tmp/claude", { $0.hasSuffix(".json") }),
+            ("/tmp/claude-\(getuid())", { $0.hasSuffix(".json") }),
+            ((NSTemporaryDirectory() as NSString).standardizingPath, { $0.hasPrefix("claude-") && $0.hasSuffix(".json") }),
+        ]
+        for s in sandboxed {
+            files += Files.list(s.dir, where: s.match).filter { f in
+                f.size <= 4_000_000 && (Files.read(f, from: 0, upTo: 256).map(Parse.looksLikeClaudeResult) ?? false)
+            }
+        }
+        var seen = Set<String>()
+        return files.filter { seen.insert($0.path).inserted }.sorted { $0.modified > $1.modified }
+    }
+
     private func readClaude(_ now: Date) -> ClaudeFiles {
         var out = ClaudeFiles()
-        // "claude-stdout*.json" is already covered by "claude-*.json".
-        let results = Files.list("/tmp") { $0.hasPrefix("claude-") && $0.hasSuffix(".json") }
+        let results = Self.claudeResultFiles()
         claudeRuns.keep(only: results)
         let all = results.compactMap { f in
             claudeRuns.get(f) { f in
@@ -344,17 +383,29 @@ final class Store: ObservableObject {
         let root = home + "/.claude/projects"
         let dirs = Files.names(root)
         var candidates: [(dir: String, file: FileInfo)] = []
+        var todayFiles: [FileInfo] = []
         for d in dirs {
+            let sessions = Files.list(root + "/" + d, where: { $0.hasSuffix(".jsonl") })
             // Keep up to 2 newest sessions per project so concurrent same-repo sessions are visible.
-            for f in Files.list(root + "/" + d, where: { $0.hasSuffix(".jsonl") }).prefix(2) {
-                candidates.append((d, f))
+            for f in sessions.prefix(2) { candidates.append((d, f)) }
+            for f in sessions where Calendar.current.isDate(f.modified, inSameDayAs: now) {
+                todayFiles.append(f)
+                // Subagents keep their own transcripts beside the session's.
+                let stem = ((f.path as NSString).lastPathComponent as NSString).deletingPathExtension
+                todayFiles += Files.list(root + "/" + d + "/" + stem + "/subagents", where: { $0.hasSuffix(".jsonl") })
+                    .filter { Calendar.current.isDate($0.modified, inSameDayAs: now) }
             }
+        }
+        let today = tokenLedger.update(todayFiles, now: now)
+        if !today.isEmpty {
+            out.todayTokens = today.values.reduce(Tokens(), +)
+            out.todaySessions = today.count
         }
         candidates.sort { $0.file.modified > $1.file.modified }
         let selected = Array(candidates.prefix(10))
         transcripts.keep(only: selected.map(\.file))
         out.transcripts = selected.compactMap { entry in
-            transcripts.get(entry.file) { f in
+            var parsed = transcripts.get(entry.file) { f in
                 guard let t = Files.tailText(f, bytes: 262_144) else { return nil }
                 var parsed = Parse.transcript(t.text, truncated: t.truncated)
                 parsed.id = String((f.path as NSString).lastPathComponent.prefix(8))
@@ -366,6 +417,8 @@ final class Store: ObservableObject {
                 }
                 return parsed
             }
+            parsed?.todayTokens = today[entry.file.path]
+            return parsed
         }
         out.running = selected.first.map { now.timeIntervalSince($0.file.modified) <= 90 } ?? false
         return out

@@ -10,11 +10,19 @@ A small macOS (13+) menu-bar app and floating panel that shows what the Antigrav
 
 Build only: `bash build.sh`. Run the self-test: `build-output/AgentMonitor.app/Contents/MacOS/AgentMonitor --selftest`.
 
+## Windows
+
+A Windows 10/11 version lives in `windows/` (C#, .NET 8). Same tabs, Simple view, usage and warnings; it sits in the notification area instead of the menu bar.
+
+    bash windows/build.sh        # self-test, then build-output/windows/AgentMonitor.exe
+
+Copy `AgentMonitor.exe` to the PC and run it; no .NET install is needed. It has not yet been run on Windows. Details: `docs/map/parts/windows.md`.
+
 ## Use
 
 - Click the menu-bar icon to show or hide the panel. Right-click it to quit.
 - The gear opens Settings. The pin keeps the panel on top. Drag the header to move it.
-- Drag an edge or corner to resize the panel, up to the full screen. A wide panel puts cards side by side.
+- Drag an edge or corner to resize the panel. It grows as tall as the screen but stays one column wide (at most 560 pt). In Simple view the width is fixed (280 pt) and only the height changes.
 - The button left of the gear switches between detailed and Simple view (see below).
 - Icon color: red = error, yellow = not signed in, green = running, gray = idle or unknown. It follows the local tool status of the visible tabs.
 
@@ -30,11 +38,12 @@ Off by default. It stacks a Grok usage card and the visible agents, each with it
 | --- | --- |
 | Refresh every 5 / 10 / 30 / 60 s | Local files are read at this interval, the two status commands at most every 30 s, and `agy usage --json` at most every 2 minutes (more often only while a sign-in is pending). |
 | Show Antigravity / Claude tab | At least one stays visible. With the Antigravity tab hidden, `agy usage` is not run on the schedule, only when you open Settings. |
+| Show Grok tab | Hides the Grok tab and the Grok card in Simple view. While hidden, the Grok files are read only when you open Settings. |
 | Launch at login | Writes or removes `~/Library/LaunchAgents/local.agentmonitor.plist`, with the same content as `install.sh --login`. It starts the copy in `~/Applications`, so install that first. |
 | Always on top (pinned) | The same state as the push pin. |
 | Simple view | The same state as the header button. |
 | Reset window size | Restores the default panel size. |
-| Accounts | Status for Claude and Antigravity; Sign in when signed out; Sign out for Claude when signed in. |
+| Accounts | Status for Claude and Antigravity; Sign in when signed out; Sign out for Claude when signed in. Grok has no sign-in: its row shows which file the usage came from, when it was updated, whether it is stale, and any read error. |
 | Error log | Open it, see the last line, or clear it. |
 
 ## Sign in and out
@@ -48,9 +57,9 @@ Off by default. It stacks a Grok usage card and the visible agents, each with it
 ## Plan usage
 
 - **Antigravity:** from `agy usage --json`: each model group's weekly and 5h limits, percent remaining, and reset time. A reset time of 1970-01-01 is treated as none. Only the figures under `command.data.groups` are used. If a read fails, the tab shows a warning and keeps the last good values, marked stale.
-- **Claude:** the CLI has no usage or quota command, so the app shows no figures. It shows the plan status from `claude auth status` and a **Usage: open in browser** link to `https://claude.ai/settings/usage`.
+- **Claude:** the CLI has no usage or quota command, and nothing on the Mac records plan limits, so the app shows no limits. It shows **tokens today** across every Claude Code session (terminal, desktop app, headless and sandboxed, subagents included), counted from the transcripts in `~/.claude/projects`, the plan status from `claude auth status`, and a **Usage: open in browser** link to `https://claude.ai/settings/usage`.
 
-- **Grok:** a card that is always shown, with no sign-in: plan, weekly percent used, reset time, credits left, and a **Usage & Billing** link to `https://grok.com/dashboard`. It reads two local files at the refresh interval:
+- **Grok:** its own tab (a card on top in Simple view), with no sign-in: plan, weekly percent used, reset time, credits left, and a **Usage & Billing** link to `https://grok.com/dashboard`. It reads two local files at the refresh interval:
   - `~/Library/Application Support/AgentMonitor/grok-usage.json`, which the app does not write, with `fetchedAt`, `plan`, `percentUsed`, `sharedWithOtherApps`, `resetAt`, `creditsLeftUsd`, and `bots` (`name`, `sharePercent`). `fetchedAt` and `percentUsed` are required. It is marked stale after 12 hours.
   - Grok Bot's unofficial weekly-usage cache, the `*.weekly-usage.cache` blob in `~/Library/Application Support/Grok Bot/sand-client-persistence`. Its format may change without notice; if it is missing, expired, or unreadable it is ignored.
 
@@ -76,7 +85,8 @@ Earlier versions signed in inside the app. This version does not read or delete 
 - **Error** means the newest saved result failed. It stays until a newer result appears or a run is active.
 - **Running** is a guess from file activity: the last 60 s for Antigravity, 90 s for Claude Code.
 - A saved run's start time is the file's save time minus the run's duration.
-- **Cost today** counts only saved results in `/tmp/claude-*.json`.
+- **Cost today** counts only saved headless results: `/tmp/claude-*.json`, and result files in `/tmp/claude/`, `/tmp/claude-<uid>/` and the temporary folder, where sandboxed jobs may write.
+- **Tokens today** counts every reply logged today in any Claude Code transcript. Each transcript is read once, then only what is added.
 - **Recent tokens** count only the last 256 KB of a session file. Repeated identical usage entries are counted once, so this is an estimate.
 - In the usage bars, the filled part is always the amount used.
 
