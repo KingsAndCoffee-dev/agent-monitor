@@ -16,6 +16,7 @@ Files: `Sources/App.swift`, `Sources/Windows.swift`, `Sources/Views.swift`, `Sou
 - `AppSettings` publishes the interval, tab visibility (Antigravity, Claude, Grok), pinned, Simple view and launch at login; `AppDelegate.observeSettings()` applies each change at once.
 - `LaunchAgent` writes the same plist as `install.sh --login`; keep the two matching.
 - `Windows` tracks the Settings window and builds the main menu.
+- **Stream Deck pack.** `Sources/StreamDeckPack.swift` copies the bundled pack (`streamdeck/`, put into the app by `build.sh`) into a folder the user picks. The Settings button opens a folder panel; nothing in the pack is run. The Windows copy is `windows/Core/StreamDeckPack.cs`; both hold the same file list, and both self-tests check it. Edit the pack only in `streamdeck/`.
 
 ## Error log
 `ErrorLog.shared` writes `time [source] message` to `~/Library/Logs/AgentMonitor/errors.log`. The same error is written at most once per 10 min, with a repeat count. No command output, no folder paths. `LastError` shows the last line in Settings.

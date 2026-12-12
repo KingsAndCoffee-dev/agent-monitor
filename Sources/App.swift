@@ -89,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // layout. Doing setFrame/store updates in this method re-entered layout.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
+            if Consent.isNeeded { Consent.ask() }
             self.observeSettings()
             if self.defaults.bool(forKey: "panelVisible") { self.setPanel(visible: true) }
         }
@@ -105,6 +106,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] seconds in
                 self?.store.start(every: seconds)
                 self?.accounts.schedule(every: seconds)
+            }
+            .store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: AppSettings.permissionsChanged).receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.activity = JobActivity()
+                self.store.start(every: self.settings.refreshSeconds)    // reads again, or clears
+                self.accounts.refreshIfDue()
             }
             .store(in: &subscriptions)
         settings.$pinned.removeDuplicates().receive(on: DispatchQueue.main)

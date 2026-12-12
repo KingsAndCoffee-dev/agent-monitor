@@ -10,6 +10,7 @@ public sealed record Snapshot
     public DateTimeOffset? AgyQuotaAt { get; init; }
     public string? AgyQuotaWarning { get; init; }
     public bool? AgySignedIn { get; init; }
+    public bool AgyAllowed { get; init; } = true;
     public GrokReading? Grok { get; init; }
     public string GrokSource { get; init; } = "No usage data yet";
     public bool GrokStale { get; init; }
@@ -103,16 +104,18 @@ public sealed class Monitor : IDisposable
     void RefreshFiles()
     {
         var now = DateTimeOffset.Now;
-        var agy = reader.ReadAgy(now);
-        var claude = reader.ReadClaude(now);
+        var agy = settings.AllowAntigravity ? reader.ReadAgy(now) : new AgyFiles();
+        var claude = settings.AllowClaude ? reader.ReadClaude(now) : new ClaudeFiles();
         Update(s => s with { Agy = agy, Claude = claude, At = now });
-        if (settings.ShowGrok) ReadGrok(now);
-        if (settings.ShowAntigravity) ReadUsageIfDue(now);
+        if (!settings.AllowGrok) ForgetGrok(); else if (settings.ShowGrok) ReadGrok(now);
+        Update(s => s with { AgyAllowed = settings.AllowAntigravity });
+        if (!settings.AllowAntigravity) Update(s => s with { AgyQuota = null, AgyQuotaAt = null, AgyQuotaWarning = null, AgySignedIn = null });
+        else if (settings.ShowAntigravity) ReadUsageIfDue(now);
     }
 
     void RefreshCommands()
     {
-        var info = reader.ReadCommands();
+        var info = reader.ReadCommands(settings.AllowAntigravity, settings.AllowClaude);
         Update(s => s with { Commands = info });
     }
 
@@ -120,8 +123,8 @@ public sealed class Monitor : IDisposable
     public void RefreshNow() => Task.Run(() => Guard(() =>
     {
         var now = DateTimeOffset.Now;
-        ReadGrok(now);
-        ReadUsageIfDue(now, force: true);
+        if (settings.AllowGrok) ReadGrok(now);
+        if (settings.AllowAntigravity) ReadUsageIfDue(now, force: true);
         RefreshCommands();
     }));
 
@@ -133,10 +136,17 @@ public sealed class Monitor : IDisposable
         grokUsedCache = settings.ReadGrokBotCache;
         var cache = settings.ReadGrokBotCache ? ReadGrokCache(now) : null;
         grok.Apply(file, cache, now);
+        if (grok.Reading is { } r && !grok.IsStale(now)) UsageLog.Shared.Record("grok", [r.Weekly], r.Updated);
         Update(s => s with
         {
             Grok = grok.Reading, GrokSource = grok.SourceText(now), GrokStale = grok.IsStale(now), GrokWarning = grok.Warning,
         });
+    }
+
+    void ForgetGrok()
+    {
+        grok = new GrokUsageState();
+        Update(s => s with { Grok = null, GrokSource = "Permission not given", GrokStale = false, GrokWarning = null });
     }
 
     static GrokFileResult ReadGrokFile()
@@ -187,6 +197,7 @@ public sealed class Monitor : IDisposable
                 UsageResult.Failed f => s with { AgyQuotaWarning = f.Reason },   // keeps the last values, now stale
                 _ => s,
             });
+            if (result is UsageResult.Usage read) UsageLog.Shared.Record("antigravity", read.Quota.Limits, now);
             if (result is UsageResult.Failed failed) ErrorLog.Shared.Log("usage", "agy usage: " + failed.Reason);
         }
         finally { lock (gate) readingUsage = false; }

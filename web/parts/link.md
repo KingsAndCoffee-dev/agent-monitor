@@ -7,6 +7,7 @@ Files: `site/app/index.html`, `app.js`, `reader.js`; look shared in `app.css`, `
 - **Output:** the same card data the downloaded version draws.
 
 ## Rules
+- Nothing can be chosen until the permission box is ticked.
 - The page's Content-Security-Policy has `connect-src 'none'`. Keep it: nothing opened may be uploaded.
 - No prompt, reply or command text is kept or shown.
 - Cannot show plan limits or sign-in status; say so on the page.

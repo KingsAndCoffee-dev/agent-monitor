@@ -7,7 +7,7 @@ using AgentMonitor;
 using AgentMonitor.Web;
 using Monitor = AgentMonitor.Monitor;
 
-// agent-monitor-web [--port 8737] [--grok-bot-cache] [--no-open]
+// agent-monitor-web [--port 8737] [--grok-bot-cache] [--no-open] [--ask]
 var port = 8737;
 var portArg = Array.IndexOf(args, "--port");
 if (portArg >= 0 && (portArg + 1 >= args.Length || !int.TryParse(args[portArg + 1], out port) || port is < 1024 or > 65535))
@@ -16,8 +16,9 @@ if (portArg >= 0 && (portArg + 1 >= args.Length || !int.TryParse(args[portArg + 
     return 2;
 }
 
-var settings = AppSettings.Load();     // read only: this server never saves settings
+var settings = AppSettings.Load();     // the only thing ever saved is the answer to the permission questions
 if (args.Contains("--grok-bot-cache")) settings.UseGrokBotCacheForThisRun();
+if (settings.NeedsConsent || args.Contains("--ask")) AskPermission(settings);
 using var monitor = new Monitor(settings);
 
 // A new secret each run, carried after # so it is never sent in a request line or logged.
@@ -53,6 +54,25 @@ while (listener.IsListening)
     }
 }
 return 0;
+
+static void AskPermission(AppSettings settings)
+{
+    if (Console.IsInputRedirected)
+    {
+        Console.WriteLine("No permission given yet, so nothing is read. Start agent-monitor-web in a terminal to choose.");
+        return;
+    }
+    Console.WriteLine("Agent Monitor reads an AI tool only if you allow it. It stays on this computer.");
+    Console.WriteLine("Details: https://kingsandcoffee-dev.github.io/agent-monitor/privacy.html");
+    var answers = Consent.Sources.Select(s =>
+    {
+        Console.WriteLine($"\n{s.Name}{(Consent.Found(s) ? " (found)" : " (not found)")}: {s.Reads}");
+        Console.Write("Allow? [y/N] ");
+        return Console.ReadLine()?.Trim().ToLowerInvariant() is "y" or "yes";
+    }).ToArray();
+    settings.Allow(answers[0], answers[1], answers[2]);
+    Console.WriteLine("\nSaved. Change it later with --ask.\n");
+}
 
 void Serve(HttpListenerContext context)
 {

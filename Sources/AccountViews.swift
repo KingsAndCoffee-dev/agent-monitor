@@ -18,7 +18,9 @@ struct AgyUsageCard: View {
                 }
             }
             if let warning = account.warning { WarningRow(message: warning) }
-            if account.signedIn == false {
+            if !Consent.allows(.antigravity) {
+                Text("Permission not given. Allow it in Settings.").foregroundColor(Theme.muted)
+            } else if account.signedIn == false {
                 Text("Not signed in").foregroundColor(Theme.warning)
                 LinkButton("Sign in", action: signIn)
             } else {

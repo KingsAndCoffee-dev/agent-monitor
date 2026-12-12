@@ -14,18 +14,29 @@ struct SettingsView: View {
     let resetSize: () -> Void
     let signOutClaude: () -> Void
     @StateObject private var lastError = LastError()
+    @StateObject private var deckExport = StreamDeckExport()
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
                 heading("General")
                 Card { general }
+                heading("Permissions")
+                Card {
+                    Text("A tool is read only while its switch is on.").foregroundColor(Theme.muted)
+                    ForEach(Consent.Source.allCases, id: \.self) { s in
+                        toggle("Read \(s.title)", Binding(get: { settings.allows(s) }, set: { settings.allow(s, $0) }))
+                    }
+                    Button("Privacy and terms") { NSWorkspace.shared.open(Consent.privacy) }
+                }
                 heading("Accounts")
                 ForEach(Provider.allCases, id: \.self) { p in Card { account(p) } }
                 Card { grokAccount }
-                Text("Claude sign-in opens your default browser; Antigravity sign-in opens Terminal running agy. "
+                Text("Claude sign-in: run claude auth login in a terminal; Antigravity sign-in opens Terminal running agy. "
                      + "Grok has no sign-in here. Agent Monitor never sees your password.")
                     .foregroundColor(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                heading("Stream Deck")
+                Card { streamDeck }
                 heading("Error log")
                 Card { errorLog }
             }
@@ -121,6 +132,17 @@ struct SettingsView: View {
         Text("Read from ~/Library/Application Support/AgentMonitor/grok-usage.json. "
              + "The switch above also reads Grok Bot's weekly-usage cache, which xAI does not support.")
             .foregroundColor(Theme.muted).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+    }
+
+    @ViewBuilder private var streamDeck: some View {
+        Text("A ready-made Stream Deck XL layout for Claude, Antigravity, Grok and Azure, with scripts for Mac and Windows. "
+             + "It is saved to a folder you pick; Agent Monitor does not run it.")
+            .foregroundColor(Theme.muted).fixedSize(horizontal: false, vertical: true)
+        Button("Save Stream Deck pack…") { deckExport.choose() }
+        if let message = deckExport.message {
+            if deckExport.failed { WarningRow(message: message) }
+            else { Text(message).foregroundColor(Theme.muted).fixedSize(horizontal: false, vertical: true) }
+        }
     }
 
     @ViewBuilder private var errorLog: some View {

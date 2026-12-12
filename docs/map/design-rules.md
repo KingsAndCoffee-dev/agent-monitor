@@ -27,6 +27,7 @@ These are this app's own rules, taken from the code and the repo's `AGENTS.md` a
 - No passwords, cookies, Keychain items or sign-in tokens.
 - Vendor rules for each AI are in `providers/CONTEXT.md`; check it before adding a source or a sign-in.
 - Never keep an agent's reply, not even a clipped one.
+- Read or run nothing of a tool before the user allows it (`Consent`); a new source raises the consent version and updates `site/privacy.html`.
 
 ## Code shape
 - Look in `Sources/` for an existing view or helper before adding one; extend it. Replace, don't add a v2.

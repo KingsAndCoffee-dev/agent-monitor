@@ -128,6 +128,7 @@ static class Program
         { IsBackground = true };
         showThread.Start();
 
+        if (settings.NeedsConsent) new ConsentWindow(settings).ShowDialog();
         monitor.Start();
         var code = app.Run();
         signInWatch?.Cancel();

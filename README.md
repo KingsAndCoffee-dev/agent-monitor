@@ -43,6 +43,7 @@ Off by default. It stacks a Grok usage card and the visible agents, each with it
 | Always on top (pinned) | The same state as the push pin. |
 | Simple view | The same state as the header button. |
 | Reset window size | Restores the default panel size. |
+| Save Stream Deck pack… | Asks for a folder and saves `AgentMonitor Stream Deck` there: a layout guide (`GUIDE.md`) for the Stream Deck XL with Claude, Antigravity, Grok and Azure rows, plus launch and focus scripts for Mac and Windows. It only saves files you pick a place for; the app runs none of them. The source is `streamdeck/`. |
 | Accounts | Status for Claude and Antigravity; Sign in when signed out; Sign out for Claude when signed in. Grok has no sign-in: its row shows which file the usage came from, when it was updated, whether it is stale, and any read error. |
 | Error log | Open it, see the last line, or clear it. |
 
@@ -92,12 +93,13 @@ Earlier versions signed in inside the app. This version does not read or delete 
 
 ## Privacy
 
+- It reads and runs nothing of Claude Code, Antigravity or Grok until you allow that tool. It asks on first open (no box is ticked for you), and Settings lets you change it. The terms are in [`site/privacy.html`](site/privacy.html).
 - The app itself does not load claude.ai or Google pages and makes no network requests of its own. It only runs the documented command-line tools and asks macOS to open addresses in your default browser.
 - The only commands it runs are `agy remote-control status`, `agy usage --json`, `claude auth status`, and, when you ask, `claude auth logout` and `agy` in a Terminal window. Those tools make their own network requests.
 - It stores no passwords. It does not read browser cookies, browser password stores, Keychain items, or sign-in tokens.
 - Nothing else leaves the Mac. The app has no server, analytics, or update check of its own.
 - Usage values are kept in memory only. Command output is never saved or logged.
-- It keeps no prompts or Claude replies, and hides email addresses. The Antigravity tab and Simple view show one short line of the last error or response; without a saved Antigravity result or log, Simple view shows the last daemon log line.
+- It keeps no prompts or Claude replies, and hides email addresses. The Antigravity tab and Simple view show one short line of the last error, never a reply; without a saved Antigravity result or log, Simple view shows the last daemon log line.
 
 ## Web version
 

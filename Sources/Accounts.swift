@@ -115,6 +115,7 @@ final class Accounts: ObservableObject {
     }
 
     private func readGrok() {
+        guard Consent.allows(.grok) else { grok = GrokUsageState(); return }
         let useCache = settings.readGrokBotCache     // unofficial source, off unless chosen
         grokQueue.async { [weak self] in
             let now = Date()
@@ -131,6 +132,7 @@ final class Accounts: ObservableObject {
         var next = grok
         next.apply(file, cache: cache, now: now)
         if next != grok { grok = next }
+        if let r = next.reading, !next.isStale(now: now) { UsageLog.shared.record("grok", [r.weekly], at: r.updated) }
     }
 
     // MARK: Antigravity usage
@@ -151,6 +153,7 @@ final class Accounts: ObservableObject {
     /// `evenIfHidden` is for Settings, which lists every account even when its tab is off.
     func refreshIfDue(evenIfHidden: Bool = false) {
         if settings.showGrok || evenIfHidden { readGrok() }
+        if !Consent.allows(.antigravity) { update(.antigravity) { $0 = Account(detail: "Permission not given") }; return }
         guard settings.showAntigravity || evenIfHidden, !readingUsage, polls[.antigravity] == nil,
               Date().timeIntervalSince(lastUsageRead) >= Self.usageInterval else { return }
         readingUsage = true     // set now, so a second call cannot start another read
@@ -190,6 +193,7 @@ final class Accounts: ObservableObject {
                 a.detail = "Signed in"
                 a.usage = usage
                 a.updated = Date()
+                UsageLog.shared.record("antigravity", usage.limits, at: Date())
                 a.warning = nil
             case .notSignedIn:
                 // Expected while waiting for the sign-in, so not logged then.

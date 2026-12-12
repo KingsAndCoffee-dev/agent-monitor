@@ -85,6 +85,7 @@ enum SelfTest {
         projectTests(check)
         tokenTests(check)
         grokStatusTests(check)
+        streamDeckTests(check)
         return ok
     }
 
@@ -226,6 +227,16 @@ enum SelfTest {
               && !GrokUsage.isCacheBlob(stem + ".json") && !GrokUsage.isCacheBlob("mzxw6.blob")
               && !GrokUsage.isCacheBlob("sand-secrets.blob") && GrokUsage.base32("not base32!") == nil)
 
+        let logDir = FileManager.default.temporaryDirectory.appendingPathComponent("am-selftest-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: logDir) }
+        let log = UsageLog(directory: logDir)
+        let sample = UsageLimit(name: "Weekly limit", percent: 40, isRemaining: true, reset: nil)
+        log.record("antigravity", [sample], at: now)
+        log.record("antigravity", [sample], at: now.addingTimeInterval(60))
+        let logged = (try? String(contentsOf: log.file, encoding: .utf8)) ?? ""
+        check("usage log adds a line only when a figure changes",
+              logged.split(separator: "\n").count == 1 && logged.contains("60% used"))
+
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("am-selftest-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let usage = dir.appendingPathComponent("grok-usage.json")
@@ -256,6 +267,14 @@ enum SelfTest {
 
     /// Checks the argument lists only; no command is run.
     private static func commandTest(_ check: (String, Bool) -> Void) {
+        let suite = "am-selftest-consent"
+        if let d = UserDefaults(suiteName: suite) {
+            d.removePersistentDomain(forName: suite)
+            check("nothing is allowed before the user answers", Consent.Source.allCases.allSatisfy { !Consent.allows($0, in: d) })
+            Consent.save([.claude], in: d)
+            check("only what was ticked is allowed", Consent.allows(.claude, in: d) && !Consent.allows(.grok, in: d))
+            d.removePersistentDomain(forName: suite)
+        }
         check("command arguments", Command.claudeLogout.tool == "claude"
               && Accounts.claudeSignInCommand == "claude auth login"
               && Command.claudeLogout.arguments == ["auth", "logout"]
@@ -778,5 +797,24 @@ enum SelfTest {
         failedEmpty.apply(.failed("it could not be read"), cache: nil, now: now)
         check("grok status with only a failure", failedEmpty.sourceText(now: now) == "No usage data"
               && failedEmpty.statusColor(now: now) == Theme.warning)
+    }
+
+    /// The Stream Deck pack: bundled by build.sh, saved by Settings. Writes only to a temporary folder.
+    private static func streamDeckTests(_ check: (String, Bool) -> Void) {
+        guard let source = StreamDeckPack.bundled else { return check("stream deck pack is in the app", false) }
+        let fm = FileManager.default
+        check("stream deck pack is in the app",
+              StreamDeckPack.files.allSatisfy { fm.fileExists(atPath: source.appendingPathComponent($0).path) })
+        let parent = fm.temporaryDirectory.appendingPathComponent("agentmonitor-deck-" + UUID().uuidString)
+        defer { try? fm.removeItem(at: parent) }
+        try? fm.createDirectory(at: parent, withIntermediateDirectories: true)
+        for round in 1...2 {     // the second save replaces the first without failing
+            let folder = try? StreamDeckPack.export(from: source, to: parent)
+            check("stream deck pack saves (\(round))", folder?.lastPathComponent == StreamDeckPack.folderName
+                  && StreamDeckPack.files.allSatisfy { name in
+                      folder.map { fm.fileExists(atPath: $0.appendingPathComponent(name).path) } ?? false })
+        }
+        let script = parent.appendingPathComponent(StreamDeckPack.folderName + "/mac/claude-code.command").path
+        check("stream deck Mac scripts are executable", fm.isExecutableFile(atPath: script))
     }
 }

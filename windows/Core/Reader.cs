@@ -112,12 +112,13 @@ public sealed class Reader
     /// Command output is never logged, only what went wrong.
     static void Report(string command, string problem) => ErrorLog.Shared.Log("status", $"`{command}` {problem}");
 
-    public CommandInfo ReadCommands()
+    public CommandInfo ReadCommands(bool antigravity, bool claude)
     {
         var daemon = Parse.NotAvailable;
         const string agyName = "agy remote-control status";
-        switch (Command.AgyDaemon.Run())
+        switch (antigravity ? Command.AgyDaemon.Run() : null)
         {
+            case null: daemon = "Not allowed"; break;
             case Outcome.Output o:
                 var state = Parse.DaemonState(System.Text.Encoding.UTF8.GetString(o.Data));
                 daemon = state ?? Parse.NotAvailable;
@@ -127,7 +128,7 @@ public sealed class Reader
             case Outcome.TimedOut: daemon = "Timed out"; Report(agyName, "timed out"); break;
             default: Report(agyName, "could not be started"); break;
         }
-        var (auth, text) = ReadAuth();
+        var (auth, text) = claude ? ReadAuth() : (null, "Permission not given");
         return new CommandInfo { DaemonState = daemon, Auth = auth, AuthText = text };
     }
 

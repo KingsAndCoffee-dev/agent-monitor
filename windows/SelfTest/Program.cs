@@ -24,6 +24,7 @@ Paths.Home = Path.Combine(root, "home"); Paths.Temp = Path.Combine(root, "tmp");
 Paths.Roaming = Path.Combine(root, "roaming"); Paths.Local = Path.Combine(root, "local");
 Directory.CreateDirectory(Paths.Home); Directory.CreateDirectory(Paths.Temp);
 ErrorLog.Shared = new ErrorLog(Paths.LogFolder);
+UsageLog.Shared = new UsageLog(Paths.LogFolder);
 
 var now = new DateTimeOffset(2026, 12, 6, 15, 0, 0, TimeSpan.Zero);
 
@@ -256,6 +257,13 @@ Check(Command.AgyDaemon.Tool() == "agy" && Command.ClaudeLogout.Tool() == "claud
 Check(Command.AgyUsage.Arguments().SequenceEqual(new[] { "usage", "--json" }), "agy usage arguments are fixed");
 Check(Commands.Find("definitely-not-a-real-tool-xyz") is null, "a missing tool is not found");
 
+// MARK: Usage log
+var ulog = new UsageLog(Path.Combine(root, "ulog"));
+var sample = new[] { new UsageLimit(null, "Weekly limit", 40, true, null) };
+ulog.Record("antigravity", sample, now); ulog.Record("antigravity", sample, now.AddMinutes(1));
+var logged = File.ReadAllLines(ulog.File);
+Check(logged.Length == 1 && logged[0].EndsWith("60% used"), "usage log adds a line only when a figure changes");
+
 // MARK: Error log
 var elog = new ErrorLog(Path.Combine(root, "elog"), maxBytes: 400, repeatWindow: TimeSpan.FromMinutes(10));
 elog.Log("t", "same", now); elog.Log("t", "same", now.AddSeconds(5)); elog.Log("t", "same", now.AddMinutes(11));
@@ -307,6 +315,25 @@ Eq(guard.Check("POST", data, host, null, "secret"), 405, "nothing can be changed
 Eq(guard.Check("OPTIONS", data, host, null, null), 405, "no preflight is granted");
 Eq(guard.Check("GET", "/../etc/hosts", host, null, null), 404, "only the listed files are served");
 Check(!new AppSettings().ReadGrokBotCache, "the Grok Bot cache is off until chosen");
+
+// MARK: Permission
+var fresh = new AppSettings();
+Check(fresh.NeedsConsent && !fresh.AllowClaude && !fresh.AllowAntigravity && !fresh.AllowGrok, "nothing is allowed before the user answers");
+Check(Consent.Sources.Select(s => s.Id).SequenceEqual(new[] { "claude", "antigravity", "grok" }), "only the curated tools are offered");
+
+// MARK: Stream Deck pack
+var deckParent = Path.Combine(root, "deck");
+Directory.CreateDirectory(deckParent);
+string deckFolder = "";
+for (var round = 1; round <= 2; round++)      // the second save replaces the first without failing
+{
+    deckFolder = StreamDeckPack.Export(deckParent);
+    Check(Path.GetFileName(deckFolder) == StreamDeckPack.FolderName
+        && StreamDeckPack.Files.All(f => File.Exists(Path.Combine(deckFolder, Path.Combine(f.Split('/'))))), $"the Stream Deck pack saves ({round})");
+}
+Check(File.ReadAllText(Path.Combine(deckFolder, "windows", "focus.cmd")).Contains("AppActivate"), "the Windows focus script is in the pack");
+if (!OperatingSystem.IsWindows())
+    Check((File.GetUnixFileMode(Path.Combine(deckFolder, "mac", "claude-code.command")) & UnixFileMode.UserExecute) != 0, "Mac scripts are executable");
 
 try { Directory.Delete(root, true); } catch (IOException) { }
 Console.WriteLine($"{total - failures}/{total} passed");

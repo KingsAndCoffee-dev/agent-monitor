@@ -94,7 +94,8 @@ sealed class Views
     UIElement AntigravityUsage(Snapshot s)
     {
         var rows = new List<UIElement> { Ui.Text("Usage", size: 14, weight: FontWeights.SemiBold) };
-        if (s.AgySignedIn == false)
+        if (!s.AgyAllowed) rows.Add(Ui.Text("Permission not given. Allow it in Settings.", Theme.Muted));
+        else if (s.AgySignedIn == false)
         {
             rows.Add(Ui.Text("Not signed in", Theme.Warning));
             rows.Add(Ui.TextButton("Sign in", () => signIn(Provider.Antigravity)));

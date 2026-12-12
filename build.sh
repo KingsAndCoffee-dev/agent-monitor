@@ -24,8 +24,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>AgentMonitor</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleShortVersionString</key><string>1.1</string>
-  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleShortVersionString</key><string>1.2</string>
+  <key>CFBundleVersion</key><string>3</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -39,6 +39,9 @@ ICONSET="$STAGE/AppIcon.iconset"
 swiftc -O -o "$STAGE/make-icon" Icon/make-icon.swift
 "$STAGE/make-icon" "$ICONSET"
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+
+# Stream Deck pack (saved from Settings): one source of truth in streamdeck/.
+ditto streamdeck "$APP/Contents/Resources/StreamDeck"
 
 codesign --force --sign - "$APP"
 mkdir -p build-output

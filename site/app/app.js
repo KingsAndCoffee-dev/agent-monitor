@@ -171,8 +171,17 @@ async function addFiles(files) {
   render();
 }
 
-for (const button of document.querySelectorAll("[data-act=choose]")) button.onclick = choose;
-for (const button of document.querySelectorAll("[data-act=file]")) button.onclick = () => $("file").click();
+const permitted = (run) => () => ($("allow").checked ? run() : ($("close").onclick(), problem("Tick the permission box first.")));
+for (const button of document.querySelectorAll("[data-act=choose]")) button.onclick = permitted(choose);
+for (const button of document.querySelectorAll("[data-act=file]")) button.onclick = permitted(() => $("file").click());
+// Nothing can be chosen until the box is ticked; the answer is remembered in this browser only.
+function gate() {
+  const allowed = $("allow").checked;
+  for (const button of document.querySelectorAll("[data-needs-allow]")) button.disabled = !allowed;
+}
+$("allow").checked = localStorage.getItem("allow") === "1";
+$("allow").onchange = () => { localStorage.setItem("allow", $("allow").checked ? "1" : "0"); gate(); };
+gate();
 $("demo").onclick = () => show(demo(), "Demo data");
 $("close").onclick = () => { clearInterval(timer); cache.clear(); state.data = state.source = null; state.simple = false; problem(""); render(); };
 $("mode").onclick = () => { state.simple = !state.simple; render(); };

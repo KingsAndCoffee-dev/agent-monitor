@@ -4,6 +4,16 @@ import Foundation
 final class AppSettings: ObservableObject {
     static let intervals = [5, 10, 30, 60]
     private let defaults = UserDefaults.standard
+    static let permissionsChanged = Notification.Name("agentmonitor.permissions")
+
+    func allows(_ s: Consent.Source) -> Bool { Consent.allows(s) }
+    func allow(_ s: Consent.Source, _ on: Bool) {
+        var allowed = Set(Consent.Source.allCases.filter { Consent.allows($0) })
+        if on { allowed.insert(s) } else { allowed.remove(s) }
+        Consent.save(allowed)
+        objectWillChange.send()
+        NotificationCenter.default.post(name: Self.permissionsChanged, object: nil)
+    }
 
     @Published var refreshSeconds: Int { didSet { defaults.set(refreshSeconds, forKey: "refreshSeconds") } }
     @Published var showAntigravity: Bool { didSet { defaults.set(showAntigravity, forKey: "showAntigravity") } }

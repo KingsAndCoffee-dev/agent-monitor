@@ -10,7 +10,8 @@ A C# (.NET 8) port of the Mac app, in its own folder. Same job and same look: a 
 | --- | --- | --- |
 | `windows/Core/` | models, parsers, projects and warnings, usage and Grok, token ledger, file reading, command runner, settings, error log, `Monitor` (timers → one `Snapshot`) | `Parsers.swift`, `Projects.swift`, `Activity.swift`, `Usage.swift`, `Store.swift`, `TokenLedger.swift`, `Accounts.swift`, `Settings.swift`, `ErrorLog.swift` |
 | `windows/App/` | `MainWindow` (panel, tabs, Simple view fit), `Views` (what each tab shows), `Ui` and `Theme`, `Tray`, `SettingsWindow`, `Program` (one instance, sign-in, failure alert) | `App.swift`, `Views.swift`, `Theme.swift`, `SettingsView.swift`, `Indicators.swift` |
-| `windows/SelfTest/` | a console program with about 130 checks, run on any OS | `Sources/SelfTest.swift` |
+| `windows/Core/StreamDeckPack.cs` | the Stream Deck pack saved from Settings (`streamdeck/` embedded in the assembly) | `Sources/StreamDeckPack.swift` |
+| `windows/SelfTest/` | a console program with about 150 checks, run on any OS | `Sources/SelfTest.swift` |
 
 `Core` has no Windows-only code, so the self-test runs on a Mac. Only `App` needs Windows to run.
 

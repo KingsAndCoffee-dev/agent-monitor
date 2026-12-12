@@ -2,7 +2,7 @@
 # Builds and tests every download into dist/. Publishes nothing.
 set -euo pipefail
 cd "$(dirname "$0")"
-V=1.1
+V=1.2
 
 bash build.sh
 build-output/AgentMonitor.app/Contents/MacOS/AgentMonitor --selftest > build-output/selftest.txt || { grep FAIL build-output/selftest.txt; exit 1; }

@@ -69,7 +69,7 @@ public static class PageBuilder
             if (run.TotalTokens is { } tk) card.Rows.Add(new("Tokens", Fmt.Count(tk)));
             card.Rows.Add(new("Saved", Fmt.Time(run.Modified)));
         }
-        else if (!a.Running) card.Notes.Add(new("No saved Antigravity run yet."));
+        else if (!a.Running) card.Notes.Add(new(s.AgyAllowed ? "No saved Antigravity run yet." : "Permission not given"));
         card.Notes.AddRange(projects.WarningsFor(Provider.Antigravity).Select(Warn));
         return card;
     }
@@ -77,7 +77,8 @@ public static class PageBuilder
     static Card AgyUsage(Snapshot s)
     {
         var card = new Card("Usage") { Command = s.AgySignedIn == false ? "agy" : null };
-        if (s.AgySignedIn == false) card.Notes.Add(new("Not signed in. Run this in a terminal to sign in:", "warning"));
+        if (!s.AgyAllowed) card.Notes.Add(new("Permission not given"));
+        else if (s.AgySignedIn == false) card.Notes.Add(new("Not signed in. Run this in a terminal to sign in:", "warning"));
         else if (s.AgyQuota is { } q) card.Bars.AddRange(q.Limits.Select(l => ToBar(l, s.AgyQuotaWarning != null)));
         else card.Notes.Add(new(s.AgyQuotaWarning == null ? "Reading usage…" : "No usage data"));
         if (s.AgyQuotaWarning is { } w) card.Notes.Add(new("Usage read failed: " + w, "warning"));

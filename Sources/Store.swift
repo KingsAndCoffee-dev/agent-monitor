@@ -309,7 +309,8 @@ final class Store: ObservableObject {
 
     private func refreshFiles() {
         let now = Date()
-        let a = readAgy(now), c = readClaude(now)
+        let a = Consent.allows(.antigravity) ? readAgy(now) : AgyFiles()
+        let c = Consent.allows(.claude) ? readClaude(now) : ClaudeFiles()
         DispatchQueue.main.async {
             if a != self.agy { self.agy = a }
             if c != self.claude { self.claude = c }
@@ -431,7 +432,8 @@ final class Store: ObservableObject {
     private func refreshCommands() {
         var info = CommandInfo()
         let agyName = "agy remote-control status"
-        switch Command.agyDaemon.run() {
+        if !Consent.allows(.antigravity) { info.daemonState = "Not allowed" }
+        else { switch Command.agyDaemon.run() {
         case .output(let d, _, let code):
             let state = Parse.daemonState(String(decoding: d, as: UTF8.self))
             info.daemonState = state ?? notAvailable
@@ -439,8 +441,9 @@ final class Store: ObservableObject {
         case .notFound: info.daemonState = "agy not found"; report(agyName, "failed: agy not found")
         case .timedOut: info.daemonState = "Timed out"; report(agyName, "timed out")
         case .failed: info.daemonState = notAvailable; report(agyName, "could not be started")
-        }
-        (info.auth, info.authText) = readAuth()
+        } }
+        if Consent.allows(.claude) { (info.auth, info.authText) = readAuth() }
+        else { info.authText = "Permission not given" }
         DispatchQueue.main.async {
             if info != self.commands { self.commands = info }
             self.onChange?()

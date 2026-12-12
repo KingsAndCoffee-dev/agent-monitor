@@ -157,6 +157,7 @@ static class Ui
 
 static class Links
 {
+    public const string Privacy = "https://kingsandcoffee-dev.github.io/agent-monitor/privacy.html";
     public const string ClaudeUsage = "https://claude.ai/settings/usage";
     public const string GrokUsage = "https://grok.com/dashboard";
 }

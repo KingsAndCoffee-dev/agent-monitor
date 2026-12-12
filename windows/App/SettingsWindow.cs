@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -102,6 +103,14 @@ sealed class SettingsWindow : Window
             Check("Always on top (pinned)", settings.Pinned, v => settings.Pinned = v),
             Check("Simple view", settings.SimpleView, v => settings.SimpleView = v)));
 
+        body.Children.Add(Ui.Heading("Permissions"));
+        body.Children.Add(Ui.Card(
+            Ui.Text("A tool is read only while its box is ticked.", Theme.Muted, 12),
+            Check("Read Claude Code", settings.AllowClaude, v => settings.Allow(v, settings.AllowAntigravity, settings.AllowGrok)),
+            Check("Read Antigravity", settings.AllowAntigravity, v => settings.Allow(settings.AllowClaude, v, settings.AllowGrok)),
+            Check("Read Grok", settings.AllowGrok, v => settings.Allow(settings.AllowClaude, settings.AllowAntigravity, v)),
+            Ui.TextButton("Privacy and terms", () => Ui.Open(Links.Privacy))));
+
         body.Children.Add(Ui.Heading("Accounts"));
         var claudeRows = new List<UIElement>
         {
@@ -132,11 +141,50 @@ sealed class SettingsWindow : Window
         body.Children.Add(Ui.Text("Claude sign-in: run claude auth login in a terminal; Antigravity sign-in opens a command prompt running agy. Agent Monitor never sees your password.",
             Theme.Muted, 12));
 
+        body.Children.Add(Ui.Heading("Stream Deck"));
+        var deckRows = new List<UIElement>
+        {
+            Ui.Text("A ready-made Stream Deck XL layout for Claude, Antigravity, Grok and Azure, with scripts for Mac and Windows. "
+                + "It is saved to a folder you pick; Agent Monitor does not run it.", Theme.Muted, 12),
+            Ui.TextButton("Save Stream Deck pack…", SaveDeckPack),
+        };
+        if (deckMessage is { } dm) deckRows.Add(deckFailed ? Ui.WarningRow(dm, false) : Ui.Text(dm, Theme.Muted, 12));
+        body.Children.Add(Ui.Card(deckRows.ToArray()));
+
         body.Children.Add(Ui.Heading("Error log"));
         var last = ErrorLog.Shared.LastLine();
         body.Children.Add(Ui.Card(
             Ui.Text(last ?? "No errors logged.", last == null ? Theme.Muted : Theme.Warning, 12),
             Ui.TextButton("Open log", OpenLog), Ui.TextButton("Clear log", () => ErrorLog.Shared.Clear(), Theme.Warning)));
+    }
+
+    string? deckMessage;
+    bool deckFailed;
+
+    void SaveDeckPack()
+    {
+        using var dialog = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = "Save the Stream Deck pack in this folder",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = true,
+            InitialDirectory = Path.Combine(Paths.Home, "Downloads"),
+        };
+        if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+        try
+        {
+            var folder = StreamDeckPack.Export(dialog.SelectedPath);
+            deckFailed = false;
+            deckMessage = $"Saved “{Path.GetFileName(folder)}”. Open GUIDE.md first.";
+            Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            ErrorLog.Shared.Log("streamdeck", "could not save the pack");
+            deckFailed = true;
+            deckMessage = "Could not save there. Pick another folder.";
+        }
+        Build();
     }
 
     static void OpenLog()

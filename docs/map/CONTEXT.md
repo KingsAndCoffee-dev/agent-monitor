@@ -35,6 +35,7 @@ outside files + CLI commands          (inputs.md)
 | Claude token counts (today, per session) | `parts/reading.md` (TokenLedger) |
 | Panel, tabs, Simple view, Settings, error log, theme | `parts/window.md`, and `design-rules.md` first |
 | Build, self-test, install, launch at login | `parts/build.md` |
+| The Stream Deck pack saved from Settings (`streamdeck/`, Swift and C# exporters) | `parts/window.md` (Settings) |
 | The Windows version (C#, WPF, its own build and self-test) | `parts/windows.md` |
 
 ## Easy to mix up

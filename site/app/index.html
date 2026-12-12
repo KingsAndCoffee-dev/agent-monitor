@@ -21,11 +21,13 @@
   <div id="start" class="start">
     <h2>See your Claude Code activity</h2>
     <p>Choose your <code>.claude</code> folder in your home folder. It is read here in your browser and is never uploaded.</p>
+    <p>It reads Claude Code session files for token counts, project names and warnings. It does not keep or show your prompts or replies.</p>
+    <label class="allow"><input type="checkbox" id="allow"> I allow this page to read the files I choose. <a href="../privacy.html">Privacy and terms</a></label>
     <p>On a Mac, press <code>Cmd + Shift + .</code> in the picker to show it.</p>
     <div class="actions">
-      <button type="button" class="primary" data-act="choose">Choose folder</button>
+      <button type="button" class="primary" data-act="choose" data-needs-allow>Choose folder</button>
       <button type="button" id="demo">See a demo</button>
-      <button type="button" data-act="file">Add Grok or Antigravity file</button>
+      <button type="button" data-act="file" data-needs-allow>Add Grok or Antigravity file</button>
     </div>
     <p>Chrome and Edge update live. Other browsers show a snapshot. For plan limits and alerts, <a href="../">get the app</a>.</p>
   </div>

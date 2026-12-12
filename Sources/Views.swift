@@ -679,7 +679,7 @@ struct SimpleAgentCard: View {
                 }
                 .opacity(account.warning == nil ? 1 : 0.6)
             } else {
-                Text(account.warning == nil ? "Checking…" : "No usage data")
+                Text(!Consent.allows(.antigravity) ? "Permission not given" : account.warning == nil ? "Checking…" : "No usage data")
                     .foregroundColor(Theme.muted)
             }
             if account.waiting {

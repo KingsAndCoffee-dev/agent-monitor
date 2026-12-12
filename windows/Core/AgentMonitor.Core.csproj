@@ -6,4 +6,8 @@
     <RootNamespace>AgentMonitor</RootNamespace>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- The Stream Deck pack: one source of truth in streamdeck/, saved from Settings. -->
+    <EmbeddedResource Include="..\..\streamdeck\**\*" LogicalName="streamdeck/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>
