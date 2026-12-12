@@ -1,4 +1,7 @@
 # Agent Monitor agent conventions
+
+Shared rules for every AI: read /Users/stephenkimball/AI-RULES.md and /Users/stephenkimball/FOLDER-MAP.md first.
+
 - SwiftUI views hosted in an AppKit `NSPanel` (Sources/App.swift), built with the Command Line Tools only (no Xcode project, no dependencies). macOS 13+.
 - Never push. Never print or add secrets. Never read or edit .env files, keys, or credentials. If a permission is denied, stop and report it; don't work around it.
 - Keep Simple view, the frosted-glass borderless look, and the existing features unless the task says otherwise. Stay within the task's scope.
