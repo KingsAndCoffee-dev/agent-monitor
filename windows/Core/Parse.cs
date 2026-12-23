@@ -583,4 +583,97 @@ public static partial class Parse
         bool? loggedIn = o.TryGetProperty("loggedIn", out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
         return new AuthStatus(loggedIn, Str(o, "authMethod"), Str(o, "subscriptionType"));
     }
+
+    /// Normalises a workspace/cwd path for local file checks (never shown or logged).
+    public static string? CleanLocalPath(string raw)
+    {
+        var clean = raw.Trim();
+        if (clean.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+            clean = Uri.UnescapeDataString(clean["file://".Length..]);
+        while (clean.Length > 1 && (clean.EndsWith('/') || clean.EndsWith('\\'))) clean = clean[..^1];
+        return clean.Length == 0 || clean is "/" or "\\" ? null : clean;
+    }
+
+    /// Last workspace path mentioned in an agy log tail, for optional local Project Toolkit checks only.
+    public static string? LastWorkspacePath(string text, bool truncated)
+    {
+        string? found = null;
+        foreach (var line in Lines(text, truncated))
+        {
+            var m = WorkspaceRe.Match(line);
+            if (m.Success && CleanLocalPath(m.Groups[1].Value) is { } clean) found = clean;
+        }
+        return found;
+    }
+
+    /// Last cwd mentioned in a Claude transcript tail, for optional local Project Toolkit checks only.
+    public static string? LastCwdPath(string text, bool truncated)
+    {
+        string? found = null;
+        foreach (var line in Lines(text, truncated))
+        {
+            if (!line.Contains("\"cwd\"")) continue;
+            using var doc = TryParse(Encoding.UTF8.GetBytes(line));
+            if (doc is not null && Str(doc.RootElement, "cwd") is { } cwd && CleanLocalPath(cwd) is { } clean)
+                found = clean;
+        }
+        return found;
+    }
+
+    /// Parses a Markdown AI-TODO / TODO file used with Project Toolkit.
+    /// Keeps open (`- [ ]`) and claimed (`- [~]`) items (capped at 50), counts done (`- [x]`),
+    /// and masks any email addresses.
+    public static TodoList TodoListFrom(string text, string id, string name, string? projectKey = null, DateTimeOffset? modified = null)
+    {
+        var section = "";
+        var items = new List<TodoItem>();
+        var doneCount = 0;
+
+        foreach (var rawLine in text.Split('\n'))
+        {
+            var trimmed = rawLine.Trim();
+            if (trimmed.StartsWith("## ", StringComparison.Ordinal) && !trimmed.StartsWith("###", StringComparison.Ordinal))
+            {
+                section = OneLine(MaskEmails(trimmed[3..]), 40);
+                continue;
+            }
+            if (trimmed.Length < 6) continue;
+            if ((trimmed[0] != '-' && trimmed[0] != '*') || trimmed[1] != ' ' || trimmed[2] != '[' || trimmed[4] != ']' || trimmed[5] != ' ')
+                continue;
+            TodoStatus status;
+            switch (trimmed[3])
+            {
+                case ' ': status = TodoStatus.Open; break;
+                case '~': status = TodoStatus.Claimed; break;
+                case 'x':
+                case 'X': status = TodoStatus.Done; break;
+                default: continue;
+            }
+            if (status == TodoStatus.Done) { doneCount++; continue; }
+            if (items.Count >= 50) continue;
+
+            var body = trimmed[6..].Trim();
+            if (body.Length == 0) continue;
+
+            var rawTitle = body;
+            string? owner = null;
+            if (status == TodoStatus.Claimed && body.EndsWith(')'))
+            {
+                var openIdx = body.LastIndexOf(" (", StringComparison.Ordinal);
+                if (openIdx >= 0)
+                {
+                    var inside = body[(openIdx + 2)..^1].Trim();
+                    if (inside.Length > 0 && inside.Length <= 40)
+                    {
+                        owner = OneLine(MaskEmails(inside), 40);
+                        rawTitle = body[..openIdx].Trim();
+                    }
+                }
+            }
+            var title = OneLine(MaskEmails(rawTitle), 120);
+            if (title.Length == 0) continue;
+            items.Add(new TodoItem($"{id}-{items.Count}", section, status, title, owner));
+        }
+        return new TodoList(id, OneLine(name, 40), projectKey, modified ?? DateTimeOffset.Now, items, doneCount);
+    }
 }

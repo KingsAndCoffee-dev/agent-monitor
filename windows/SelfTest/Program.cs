@@ -318,8 +318,32 @@ Check(!new AppSettings().ReadGrokBotCache, "the Grok Bot cache is off until chos
 
 // MARK: Permission
 var fresh = new AppSettings();
-Check(fresh.NeedsConsent && !fresh.AllowClaude && !fresh.AllowAntigravity && !fresh.AllowGrok, "nothing is allowed before the user answers");
-Check(Consent.Sources.Select(s => s.Id).SequenceEqual(new[] { "claude", "antigravity", "grok" }), "only the curated tools are offered");
+Check(fresh.NeedsConsent && !fresh.AllowClaude && !fresh.AllowAntigravity && !fresh.AllowGrok && !fresh.AllowToolkit, "nothing is allowed before the user answers");
+Check(Consent.Sources.Select(s => s.Id).SequenceEqual(new[] { "claude", "antigravity", "grok", "toolkit" }), "only the curated tools are offered");
+
+// MARK: Project Toolkit to-do lists
+var todoSample = "# AI-TODO\n## Now\n- [~] Polish models (Antigravity, 2026-12-15)\n- [ ] Send invite to user@example.com\n- [x] Finished item\n## Deadlines\n- Dec 31: not a checkbox\n";
+var parsedTodo = Parse.TodoListFrom(todoSample, "home", "AI-TODO");
+Check(parsedTodo.ClaimedCount == 1 && parsedTodo.OpenCount == 1 && parsedTodo.DoneCount == 1 && parsedTodo.Items.Count == 2, "todo parser counts claimed, open, and done");
+Check(parsedTodo.Items[0].Status == TodoStatus.Claimed && parsedTodo.Items[0].Title == "Polish models" && parsedTodo.Items[0].Owner == "Antigravity, 2026-12-15" && parsedTodo.Items[0].Section == "Now", "todo parser extracts claimed owner and section");
+Check(parsedTodo.Items[1].Status == TodoStatus.Open && parsedTodo.Items[1].Title == "Send invite to [email hidden]", "todo parser masks emails");
+
+var todoHome = Path.Combine(root, "todo-home");
+var plainProj = Path.Combine(root, "plain-proj");
+var toolkitProj = Path.Combine(root, "toolkit-proj");
+Directory.CreateDirectory(todoHome);
+Directory.CreateDirectory(plainProj);
+Directory.CreateDirectory(Path.Combine(toolkitProj, "toolkit"));
+File.WriteAllText(Path.Combine(plainProj, "TODO.md"), "- [ ] Plain todo\n");
+File.WriteAllText(Path.Combine(toolkitProj, "TODO.md"), "- [ ] Toolkit todo\n");
+var todoReader = new Reader();
+var emptyTodos = todoReader.ReadTodos(new[] { plainProj }, todoHome);
+Check(emptyTodos.IsEmpty && emptyTodos.ActiveCount == 0, "todos stay empty when Project Toolkit is not used");
+var tkTodos = todoReader.ReadTodos(new[] { plainProj, toolkitProj }, todoHome);
+Check(tkTodos.Lists.Count == 1 && tkTodos.Lists[0].Name == "toolkit-proj" && tkTodos.OpenCount == 1, "project TODO.md is read only when Project Toolkit is present");
+File.WriteAllText(Path.Combine(todoHome, "AI-TODO.md"), todoSample);
+var bothTodos = todoReader.ReadTodos(new[] { toolkitProj }, todoHome);
+Check(bothTodos.Lists.Count == 2 && bothTodos.ClaimedCount == 1 && bothTodos.OpenCount == 2, "home AI-TODO.md and toolkit project list both load");
 
 // MARK: Stream Deck pack
 var deckParent = Path.Combine(root, "deck");

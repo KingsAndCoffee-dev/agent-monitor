@@ -139,7 +139,7 @@ struct RootView: View {
                 case .grok:
                     GrokUsageCard(state: accounts.grok, now: now)
                 case .projects:
-                    ProjectsView(snapshot: snapshot)
+                    ProjectsView(snapshot: snapshot, todos: store.todos)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -157,7 +157,7 @@ struct RootView: View {
                     ForEach(visibleAgentTabs, id: \.self) { t in
                         simpleAgentCard(for: t, snapshot: snapshot, now: now)
                     }
-                    SimpleProjectsCard(snapshot: snapshot, compact: true)
+                    SimpleProjectsCard(snapshot: snapshot, todos: store.todos, compact: true)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(8)
@@ -403,6 +403,7 @@ struct UsageBar: View {
 
 struct ProjectsView: View {
     let snapshot: ProjectsSnapshot
+    let todos: TodoFiles
 
     var body: some View {
         let active = snapshot.inProgress
@@ -434,6 +435,9 @@ struct ProjectsView: View {
             ForEach(active) { project in
                 ProjectCard(project: project)
             }
+        }
+        if !todos.isEmpty {
+            TodoCard(todos: todos)
         }
         if !recent.isEmpty {
             Card {
@@ -513,8 +517,88 @@ private struct ProjectCard: View {
     }
 }
 
+private struct TodoCard: View {
+    let todos: TodoFiles
+
+    private struct Entry: Identifiable {
+        let id: String
+        let listName: String
+        let item: TodoItem
+    }
+
+    private var summaryText: String {
+        if todos.activeCount == 0 { return "All clear" }
+        var parts: [String] = []
+        if todos.claimedCount > 0 { parts.append("\(todos.claimedCount) claimed") }
+        if todos.openCount > 0 { parts.append("\(todos.openCount) open") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var orderedEntries: [Entry] {
+        let all = todos.lists.flatMap { list in
+            list.items.map { Entry(id: "\(list.id)-\($0.id)", listName: list.name, item: $0) }
+        }
+        return all.filter { $0.item.status == .claimed } + all.filter { $0.item.status == .open }
+    }
+
+    var body: some View {
+        let entries = orderedEntries
+        let shown = Array(entries.prefix(8))
+        let extra = entries.count - shown.count
+        let multiList = todos.lists.count > 1
+        Card {
+            HStack(spacing: 6) {
+                Text("AI To-Do").font(.callout.weight(.semibold)).lineLimit(1)
+                Spacer(minLength: 4)
+                Text(summaryText)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(todos.claimedCount > 0 ? Theme.accent : Theme.muted)
+                    .fixedSize()
+            }
+            if shown.isEmpty {
+                Text("No open items in Project Toolkit to-do lists.")
+                    .font(.caption).foregroundColor(Theme.muted)
+            } else {
+                ForEach(shown) { entry in
+                    let isClaimed = entry.item.status == .claimed
+                    let metaParts = [
+                        multiList ? entry.listName : nil,
+                        entry.item.section.isEmpty ? nil : entry.item.section,
+                        entry.item.owner,
+                    ].compactMap { $0 }
+                    let meta = metaParts.joined(separator: " · ")
+                    let tip = meta.isEmpty ? entry.item.title : "\(entry.item.title) (\(meta))"
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Circle()
+                            .fill(isClaimed ? Theme.accent : Theme.muted.opacity(0.6))
+                            .frame(width: 6, height: 6)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(entry.item.title)
+                                .font(.caption)
+                                .foregroundColor(isClaimed ? Theme.text : Theme.muted)
+                                .lineLimit(1).truncationMode(.tail)
+                            if !meta.isEmpty {
+                                Text(meta)
+                                    .font(.caption2)
+                                    .foregroundColor(Theme.muted)
+                                    .lineLimit(1).truncationMode(.tail)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .help(tip)
+                }
+                if extra > 0 {
+                    Text("+\(extra) more").font(.caption).foregroundColor(Theme.muted)
+                }
+            }
+        }
+    }
+}
+
 struct SimpleProjectsCard: View {
     let snapshot: ProjectsSnapshot
+    let todos: TodoFiles
     let compact: Bool
 
     var body: some View {
@@ -563,6 +647,16 @@ struct SimpleProjectsCard: View {
                     }
                     .padding(.top, 1)
                 }
+            }
+            if todos.activeCount > 0 {
+                let todoSummary = todos.claimedCount > 0
+                    ? "To-Do: \(todos.claimedCount) claimed, \(todos.openCount) open"
+                    : "To-Do: \(todos.openCount) open"
+                Text(todoSummary)
+                    .font(.caption)
+                    .foregroundColor(todos.claimedCount > 0 ? Theme.accent : Theme.muted)
+                    .lineLimit(1).truncationMode(.tail)
+                    .padding(.top, 2)
             }
         }
     }

@@ -7,7 +7,7 @@ Files: `Sources/Store.swift`, `Sources/Parsers.swift`, `Sources/TokenLedger.swif
 
 ## How it runs
 1. `AppDelegate.observeSettings()` passes the refresh interval (5 / 10 / 30 / 60 s) to `Store.start(every:)`. It fires once at launch with the saved value.
-2. File timer on queue `agentmonitor.files`, every interval: `readAgy` and `readClaude` (paths in `../inputs.md`). `ParseCache` skips files whose path, date and size are unchanged.
+2. File timer on queue `agentmonitor.files`, every interval: `readAgy`, `readClaude`, and optional `readTodos` for Project Toolkit lists (paths in `../inputs.md`). `ParseCache` skips files whose path, date and size are unchanged.
 3. Command timer on `agentmonitor.commands`, every `max(interval, 30)` s: `agy remote-control status` and `claude auth status`.
 4. `TokenLedger.update` reads every transcript changed today (and its subagents) from where it stopped last time, at most 8 MB per file per refresh, whole lines only. It keeps today's tokens per reply id, resets at midnight, and starts a file over if it shrank. Results go to `ClaudeFiles.todayTokens`, `todaySessions` and each listed `Transcript.todayTokens`.
 5. New values are published on the main queue only when they changed, then `store.onChange` runs the icon and failure checks (`indicators.md`).
@@ -15,7 +15,7 @@ Files: `Sources/Store.swift`, `Sources/Parsers.swift`, `Sources/TokenLedger.swif
 ## Key pieces
 - `Command.run()`: blocking, 5 s timeout (20 s for usage and sign-out), output capped at 64 KB, kills only its own child. Looks in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, then `PATH`.
 - `Files`: read-only, skips links and special files; errors log the file name only.
-- Models: `AgyRun`, `AgyLog`, `ClaudeRun`, `Transcript`, `AuthStatus`, `Tokens`, `RunStatus`.
+- Models: `AgyRun`, `AgyLog`, `ClaudeRun`, `Transcript`, `AuthStatus`, `Tokens`, `RunStatus`, `TodoItem`, `TodoList`, `TodoFiles`.
 - Status: `agyStatus`, `claudeStatus`, `overall` (Error, then Not signed in, then Running, then Idle; hidden tabs don't count). An Antigravity error older than 120 s no longer shows as Error.
 - Project identity: `Parse.projectFromPath`, `Parse.projectFromClaudeFolder`.
 - Loops and installs: `Parse.classifyCommand`, `fnv1a64`, `detectRepeatingAction` keep hashes and labels, never the command text.

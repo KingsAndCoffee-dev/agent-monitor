@@ -5,6 +5,7 @@ public sealed record Snapshot
 {
     public AgyFiles Agy { get; init; } = new();
     public ClaudeFiles Claude { get; init; } = new();
+    public TodoFiles Todos { get; init; } = new();
     public CommandInfo Commands { get; init; } = new();
     public QuotaUsage? AgyQuota { get; init; }
     public DateTimeOffset? AgyQuotaAt { get; init; }
@@ -106,7 +107,8 @@ public sealed class Monitor : IDisposable
         var now = DateTimeOffset.Now;
         var agy = settings.AllowAntigravity ? reader.ReadAgy(now) : new AgyFiles();
         var claude = settings.AllowClaude ? reader.ReadClaude(now) : new ClaudeFiles();
-        Update(s => s with { Agy = agy, Claude = claude, At = now });
+        var todos = settings.AllowToolkit ? reader.ReadTodos() : new TodoFiles();
+        Update(s => s with { Agy = agy, Claude = claude, Todos = todos, At = now });
         if (!settings.AllowGrok) ForgetGrok(); else if (settings.ShowGrok) ReadGrok(now);
         Update(s => s with { AgyAllowed = settings.AllowAntigravity });
         if (!settings.AllowAntigravity) Update(s => s with { AgyQuota = null, AgyQuotaAt = null, AgyQuotaWarning = null, AgySignedIn = null });

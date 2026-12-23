@@ -106,9 +106,10 @@ sealed class SettingsWindow : Window
         body.Children.Add(Ui.Heading("Permissions"));
         body.Children.Add(Ui.Card(
             Ui.Text("A tool is read only while its box is ticked.", Theme.Muted, 12),
-            Check("Read Claude Code", settings.AllowClaude, v => settings.Allow(v, settings.AllowAntigravity, settings.AllowGrok)),
-            Check("Read Antigravity", settings.AllowAntigravity, v => settings.Allow(settings.AllowClaude, v, settings.AllowGrok)),
-            Check("Read Grok", settings.AllowGrok, v => settings.Allow(settings.AllowClaude, settings.AllowAntigravity, v)),
+            Check("Read Claude Code", settings.AllowClaude, v => settings.Allow(v, settings.AllowAntigravity, settings.AllowGrok, settings.AllowToolkit)),
+            Check("Read Antigravity", settings.AllowAntigravity, v => settings.Allow(settings.AllowClaude, v, settings.AllowGrok, settings.AllowToolkit)),
+            Check("Read Grok", settings.AllowGrok, v => settings.Allow(settings.AllowClaude, settings.AllowAntigravity, v, settings.AllowToolkit)),
+            Check("Read Project Toolkit", settings.AllowToolkit, v => settings.Allow(settings.AllowClaude, settings.AllowAntigravity, settings.AllowGrok, v)),
             Ui.TextButton("Privacy and terms", () => Ui.Open(Links.Privacy))));
 
         body.Children.Add(Ui.Heading("Accounts"));

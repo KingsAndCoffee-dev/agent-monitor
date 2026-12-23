@@ -30,7 +30,7 @@ sealed class ConsentWindow : Window
         body.Children.Add(Ui.TextButton("Privacy and terms", () => Ui.Open(Links.Privacy)));
         body.Children.Add(Ui.TextButton("Allow ticked", () =>
         {
-            settings.Allow(boxes[0].IsChecked == true, boxes[1].IsChecked == true, boxes[2].IsChecked == true);
+            settings.Allow(boxes[0].IsChecked == true, boxes[1].IsChecked == true, boxes[2].IsChecked == true, boxes.Length > 3 && boxes[3].IsChecked == true);
             Close();
         }));
         body.Children.Add(Ui.TextButton("Not now", Close));

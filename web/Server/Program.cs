@@ -70,7 +70,7 @@ static void AskPermission(AppSettings settings)
         Console.Write("Allow? [y/N] ");
         return Console.ReadLine()?.Trim().ToLowerInvariant() is "y" or "yes";
     }).ToArray();
-    settings.Allow(answers[0], answers[1], answers[2]);
+    settings.Allow(answers[0], answers[1], answers[2], answers.Length > 3 && answers[3]);
     Console.WriteLine("\nSaved. Change it later with --ask.\n");
 }
 

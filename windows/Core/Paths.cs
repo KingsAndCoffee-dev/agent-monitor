@@ -13,6 +13,7 @@ public static class Paths
     public static string Local { get; set; } = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
     public static string ClaudeProjects => Path.Combine(Home, ".claude", "projects");
+    public static string HomeTodoFile => Path.Combine(Home, "AI-TODO.md");
     public static string AgyLog => Path.Combine(Temp, "agy.log");
     public static string AppData => Path.Combine(Roaming, "AgentMonitor");
     public static string GrokUsageFile => Path.Combine(AppData, "grok-usage.json");

@@ -4,10 +4,28 @@ namespace AgentMonitor;
 public sealed class Reader
 {
     readonly ParseCache<AgyRun> agyRuns = new();
-    readonly ParseCache<AgyLog> agyLogs = new();
+    readonly ParseCache<AgyLogEntry> agyLogs = new();
     readonly ParseCache<ClaudeRun> claudeRuns = new();
-    readonly ParseCache<Transcript> transcripts = new();
+    readonly ParseCache<TranscriptEntry> transcripts = new();
+    readonly ParseCache<TodoList> todoLists = new();
     readonly TokenLedger ledger = new();
+
+    sealed record AgyLogEntry(AgyLog Log, string? Dir);
+    sealed record TranscriptEntry(Transcript Transcript, string? Dir);
+
+    string? lastAgyDir;
+    readonly List<string> lastClaudeDirs = new();
+
+    public IReadOnlyList<string> KnownProjectDirs
+    {
+        get
+        {
+            var dirs = new List<string>();
+            if (lastAgyDir != null) dirs.Add(lastAgyDir);
+            dirs.AddRange(lastClaudeDirs);
+            return dirs;
+        }
+    }
 
     public AgyFiles ReadAgy(DateTimeOffset now)
     {
@@ -20,9 +38,13 @@ public sealed class Reader
             if (run != null) break;
         }
         var files = new AgyFiles { Run = run };
+        lastAgyDir = null;
         if (Files.Info(Paths.AgyLog) is { } log)
         {
-            var parsed = agyLogs.Get(log, f => Files.TailText(f, 200_000) is { } t ? Parse.AgyLogFrom(t.Text, t.Truncated, now) : null) ?? new AgyLog();
+            var entry = agyLogs.Get(log, f => Files.TailText(f, 200_000) is { } t
+                ? new AgyLogEntry(Parse.AgyLogFrom(t.Text, t.Truncated, now), Parse.LastWorkspacePath(t.Text, t.Truncated)) : null);
+            var parsed = entry?.Log ?? new AgyLog();
+            lastAgyDir = entry?.Dir;
             var running = now - log.Modified <= TimeSpan.FromSeconds(60) && !parsed.Ended;
             files = files with
             {
@@ -85,18 +107,23 @@ public sealed class Reader
         var tokens = ledger.Update(todayFiles, now);
         var selected = candidates.OrderByDescending(c => c.File.Modified).Take(10).ToList();
         transcripts.Keep(selected.Select(c => c.File));
+        lastClaudeDirs.Clear();
         var list = new List<Transcript>();
         foreach (var (dir, file) in selected)
         {
-            var parsed = transcripts.Get(file, f =>
+            var entry = transcripts.Get(file, f =>
             {
                 if (Files.TailText(f, 262_144) is not { } t) return null;
                 var p = Parse.TranscriptFrom(t.Text, t.Truncated) with { Id = Path.GetFileName(f.Path)[..Math.Min(8, Path.GetFileName(f.Path).Length)], Modified = f.Modified };
                 if (p.ProjectKey == null && Parse.ProjectFromClaudeFolder(dir, home) is { } proj)
                     p = p with { ProjectKey = proj.Key, ProjectName = proj.Name };
-                return p;
+                return new TranscriptEntry(p, Parse.LastCwdPath(t.Text, t.Truncated));
             });
-            if (parsed != null) list.Add(tokens.TryGetValue(file.Path, out var tk) ? parsed with { TodayTokens = tk } : parsed);
+            if (entry != null)
+            {
+                if (entry.Dir != null) lastClaudeDirs.Add(entry.Dir);
+                list.Add(tokens.TryGetValue(file.Path, out var tk) ? entry.Transcript with { TodayTokens = tk } : entry.Transcript);
+            }
         }
         return new ClaudeFiles
         {
@@ -107,6 +134,52 @@ public sealed class Reader
             TodaySessions = tokens.Count,
             Running = selected.Count > 0 && now - selected[0].File.Modified <= ProjectMonitor.ClaudeActiveWindow,
         };
+    }
+
+    /// True when a project folder looks like it uses Project Toolkit (`toolkit/` folder or `gate.json`).
+    public static bool HasProjectToolkit(string dir)
+        => Directory.Exists(Path.Combine(dir, "toolkit")) || Files.Info(Path.Combine(dir, "gate.json")) != null;
+
+    /// Optional Project Toolkit to-do file inside a project folder: `AI-TODO.md`, or `TODO.md` when Project Toolkit is present.
+    public static FileRecord? ProjectTodoFile(string dir)
+    {
+        if (Files.Info(Path.Combine(dir, "AI-TODO.md")) is { Size: <= 262_144 } ai) return ai;
+        if (HasProjectToolkit(dir) && Files.Info(Path.Combine(dir, "TODO.md")) is { Size: <= 262_144 } td) return td;
+        return null;
+    }
+
+    /// Reads optional Project Toolkit AI to-do lists (`~/AI-TODO.md` and project-local lists).
+    /// Returns empty when Project Toolkit is not in use.
+    public TodoFiles ReadTodos(IEnumerable<string>? projectDirs = null, string? home = null)
+    {
+        var root = home ?? Paths.Home;
+        var lists = new List<TodoList>();
+        var kept = new List<FileRecord>();
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Load(FileRecord f, string id, string name, string? projectKey)
+        {
+            if (f.Size > 262_144 || !seenPaths.Add(f.Path)) return;
+            kept.Add(f);
+            var parsed = todoLists.Get(f, file =>
+                Files.Tail(file, 262_144) is { } tail
+                    ? Parse.TodoListFrom(System.Text.Encoding.UTF8.GetString(tail.Data), id, name, projectKey, file.Modified)
+                    : null);
+            if (parsed != null) lists.Add(parsed);
+        }
+
+        if (Files.Info(Path.Combine(root, "AI-TODO.md")) is { } homeTodo)
+            Load(homeTodo, "home", "AI-TODO", null);
+
+        var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { root };
+        foreach (var dir in projectDirs ?? KnownProjectDirs)
+        {
+            if (!seenDirs.Add(dir)) continue;
+            if (ProjectTodoFile(dir) is { } f && Parse.ProjectFromPath(dir) is { } proj)
+                Load(f, proj.Key, proj.Name, proj.Key);
+        }
+        todoLists.Keep(kept);
+        return new TodoFiles { Lists = lists };
     }
 
     /// Command output is never logged, only what went wrong.

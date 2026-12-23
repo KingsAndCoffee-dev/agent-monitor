@@ -4,16 +4,17 @@ import AppKit
 /// nothing of a tool is read or run until the user allows it.
 enum Consent {
     /// Raise this when what is read changes, so the user is asked again.
-    static let version = 1
+    static let version = 2
 
     enum Source: String, CaseIterable {
-        case claude, antigravity, grok
+        case claude, antigravity, grok, toolkit
 
         var title: String {
             switch self {
             case .claude: return "Claude Code"
             case .antigravity: return "Antigravity"
             case .grok: return "Grok"
+            case .toolkit: return "Project Toolkit"
             }
         }
         var reads: String {
@@ -21,6 +22,7 @@ enum Consent {
             case .claude: return "Session files in .claude/projects, saved results in temporary folders, and claude auth status."
             case .antigravity: return "agy result and log files, and agy usage and agy remote-control status."
             case .grok: return "A grok-usage.json file in Agent Monitor's folder."
+            case .toolkit: return "Optional: AI-TODO.md in your home folder and AI-TODO.md or TODO.md in projects using Project Toolkit."
             }
         }
         var key: String { "allow." + rawValue }

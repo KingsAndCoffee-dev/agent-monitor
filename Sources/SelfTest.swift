@@ -86,6 +86,7 @@ enum SelfTest {
         tokenTests(check)
         grokStatusTests(check)
         streamDeckTests(check)
+        todoTests(check)
         return ok
     }
 
@@ -816,5 +817,47 @@ enum SelfTest {
         }
         let script = parent.appendingPathComponent(StreamDeckPack.folderName + "/mac/claude-code.command").path
         check("stream deck Mac scripts are executable", fm.isExecutableFile(atPath: script))
+    }
+
+    private static func todoTests(_ check: (String, Bool) -> Void) {
+        let sample = """
+        # AI-TODO: shared list
+        ## Now
+        - [~] Polish models (Antigravity, 2026-12-15)
+        - [ ] Send invite to user@example.com
+        - [x] Finished item
+        ## Deadlines
+        - Dec 31: not a checkbox
+        """
+        let list = Parse.todoList(sample, id: "home", name: "AI-TODO")
+        check("todo parser counts claimed, open, and done",
+              list.claimedCount == 1 && list.openCount == 1 && list.doneCount == 1 && list.items.count == 2)
+        check("todo parser extracts claimed owner and section",
+              list.items[0].status == .claimed && list.items[0].title == "Polish models"
+              && list.items[0].owner == "Antigravity, 2026-12-15" && list.items[0].section == "Now")
+        check("todo parser masks emails",
+              list.items[1].status == .open && list.items[1].title == "Send invite to [email hidden]")
+
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("agentmonitor-todo-" + UUID().uuidString)
+        defer { try? fm.removeItem(at: root) }
+        let emptyHome = root.appendingPathComponent("empty-home").path
+        let plainProj = root.appendingPathComponent("plain-proj").path
+        let toolkitProj = root.appendingPathComponent("toolkit-proj").path
+        try? fm.createDirectory(atPath: emptyHome, withIntermediateDirectories: true)
+        try? fm.createDirectory(atPath: plainProj, withIntermediateDirectories: true)
+        try? fm.createDirectory(atPath: toolkitProj + "/toolkit", withIntermediateDirectories: true)
+        try? "- [ ] Plain todo\n".write(toFile: plainProj + "/TODO.md", atomically: true, encoding: .utf8)
+        try? "- [ ] Toolkit todo\n".write(toFile: toolkitProj + "/TODO.md", atomically: true, encoding: .utf8)
+
+        let none = Store.readTodos(home: emptyHome, projectDirs: [plainProj])
+        check("todos stay empty when Project Toolkit is not used", none.isEmpty && none.activeCount == 0)
+        let withToolkit = Store.readTodos(home: emptyHome, projectDirs: [plainProj, toolkitProj])
+        check("project TODO.md is read only when Project Toolkit is present",
+              withToolkit.lists.count == 1 && withToolkit.lists[0].name == "toolkit-proj" && withToolkit.openCount == 1)
+        try? sample.write(toFile: emptyHome + "/AI-TODO.md", atomically: true, encoding: .utf8)
+        let withHome = Store.readTodos(home: emptyHome, projectDirs: [toolkitProj])
+        check("home AI-TODO.md and toolkit project list both load",
+              withHome.lists.count == 2 && withHome.claimedCount == 1 && withHome.openCount == 2)
     }
 }

@@ -1,7 +1,8 @@
 # Web version: router
 
 Two web versions:
-- **Web link** (`site/app/`, on GitHub Pages): the visitor picks files and the browser reads them. Nothing to install.
+- **Web link** (`site/app/`, on GitHub Pages): the visitor picks files and the browser reads them.
+- Nothing to install.
 - **Download** (`web/Server/`): a small program on the visitor's computer that reuses `windows/Core` and shows everything.
 
 | Task | Read |

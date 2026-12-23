@@ -17,6 +17,7 @@ Everything the app reads but does not own, and the little it writes. If one of t
 | `claude auth status` | Claude Code | `Store.readAuth` | Signed out exits non-zero but still prints JSON with `loggedIn` |
 | `~/Library/Application Support/AgentMonitor/grok-usage.json` | Written by something else, never this app | `GrokFiles.readUsage` | `fetchedAt`, `percentUsed` required; stale after 12 h |
 | `~/Library/Application Support/Grok Bot/sand-client-persistence/*.weekly-usage.cache` | Grok Bot (unofficial) | `GrokFiles.readCache` | Can change without notice; ignored if unreadable |
+| `~/AI-TODO.md` and `<project>/AI-TODO.md` (or `<project>/TODO.md` when `toolkit/` or `gate.json` exists) | Project Toolkit (optional) | `Store.readTodos` → `Parse.todoList` | Completely optional; hidden when absent; emails masked |
 
 ## Written
 

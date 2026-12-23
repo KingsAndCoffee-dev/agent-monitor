@@ -141,6 +141,25 @@ public sealed record ClaudeFiles
     }
 }
 
+public enum TodoStatus { Claimed, Open, Done }
+
+public sealed record TodoItem(string Id, string Section, TodoStatus Status, string Title, string? Owner);
+
+public sealed record TodoList(string Id, string Name, string? ProjectKey, DateTimeOffset Modified, IReadOnlyList<TodoItem> Items, int DoneCount)
+{
+    public int ClaimedCount => Items.Count(i => i.Status == TodoStatus.Claimed);
+    public int OpenCount => Items.Count(i => i.Status == TodoStatus.Open);
+}
+
+public sealed record TodoFiles
+{
+    public IReadOnlyList<TodoList> Lists { get; init; } = Array.Empty<TodoList>();
+    public int ClaimedCount => Lists.Sum(l => l.ClaimedCount);
+    public int OpenCount => Lists.Sum(l => l.OpenCount);
+    public int ActiveCount => ClaimedCount + OpenCount;
+    public bool IsEmpty => Lists.Count == 0;
+}
+
 public sealed record CommandInfo
 {
     public string DaemonState { get; init; } = "Checking…";

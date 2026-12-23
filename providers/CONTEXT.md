@@ -1,11 +1,14 @@
 # Providers: what Agent Monitor may do
 
-Checked 2026-12-07 by web search. Many sources are secondary; open the official page before building a row.
+Checked 2026-12-07 by web search.
+Many sources are secondary;
+open the official page before building a row.
 
 ## Rules for every provider
 1. Never read, copy, store or send another vendor's sign-in token or cookie.
 2. Sign-in happens only in the vendor's own unmodified tool, started by a user click.
-3. Usage comes only from that tool's own commands or the files it writes on this computer.
+3. Usage comes only from that tool's own commands or the files it writes on this
+- computer.
 4. No private endpoints, no scraping, no rate-limit workarounds, no polling faster than today.
 5. Network calls of our own only where the vendor publishes a flow for third-party apps.
 6. Curated list only. No user-typed commands.
@@ -22,5 +25,7 @@ Checked 2026-12-07 by web search. Many sources are secondary; open the official 
 
 ## Avoiding OS warnings
 - Mac: Developer ID signing and notarization (paid Apple Developer Program).
-- Windows: a code-signing certificate. Azure Artifact Signing takes individuals in the USA and Canada; SmartScreen can still warn a new publisher.
+- Windows: a code-signing certificate.
+- Azure Artifact Signing takes individuals in the USA and Canada;
+- SmartScreen can still warn a new publisher.
   https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options

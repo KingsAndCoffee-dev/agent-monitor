@@ -191,6 +191,8 @@ sealed class Views
         foreach (var proj in active) progress.Add(ProjectBlock(proj, now));
         yield return Ui.Card(progress.ToArray());
 
+        if (!s.Todos.IsEmpty) yield return TodoCard(s.Todos);
+
         var recent = p.Projects.Where(x => !x.IsInProgress).ToList();
         if (recent.Count > 0)
         {
@@ -198,6 +200,34 @@ sealed class Views
             foreach (var proj in recent) list.Add(ProjectBlock(proj, now));
             yield return Ui.Card(list.ToArray());
         }
+    }
+
+    static UIElement TodoCard(TodoFiles todos)
+    {
+        var summary = todos.ActiveCount == 0
+            ? "All clear"
+            : string.Join(" · ", new[] { todos.ClaimedCount > 0 ? $"{todos.ClaimedCount} claimed" : null, todos.OpenCount > 0 ? $"{todos.OpenCount} open" : null }.Where(x => x != null));
+        var rows = new List<UIElement> { Ui.Header("AI To-Do", summary, todos.ClaimedCount > 0 ? Theme.Accent : Theme.Muted) };
+        var entries = todos.Lists.SelectMany(l => l.Items.Select(i => (ListName: l.Name, Item: i))).ToList();
+        var ordered = entries.Where(e => e.Item.Status == TodoStatus.Claimed).Concat(entries.Where(e => e.Item.Status == TodoStatus.Open)).ToList();
+        if (ordered.Count == 0)
+        {
+            rows.Add(Ui.Text("No open items in Project Toolkit to-do lists.", Theme.Muted, 12));
+        }
+        else
+        {
+            var multi = todos.Lists.Count > 1;
+            foreach (var e in ordered.Take(8))
+            {
+                var isClaimed = e.Item.Status == TodoStatus.Claimed;
+                var prefix = isClaimed ? "[~] " : "[ ] ";
+                var meta = string.Join(" · ", new[] { multi ? e.ListName : null, string.IsNullOrEmpty(e.Item.Section) ? null : e.Item.Section, e.Item.Owner }.Where(x => !string.IsNullOrEmpty(x)));
+                rows.Add(Ui.Text(prefix + e.Item.Title, isClaimed ? Theme.Text : Theme.Muted, 12, wrap: false));
+                if (!string.IsNullOrEmpty(meta)) rows.Add(Ui.Text("    " + meta, Theme.Muted, 11, wrap: false));
+            }
+            if (ordered.Count > 8) rows.Add(Ui.Text($"+{ordered.Count - 8} more", Theme.Muted, 12));
+        }
+        return Ui.Card(rows.ToArray());
     }
 
     static UIElement ProjectBlock(ProjectSummary proj, DateTimeOffset now)
@@ -235,6 +265,17 @@ sealed class Views
         var p = ProjectsOf(s, now);
         var inProgress = p.InProgress.Count();
         var line = p.Warnings.Count > 0 ? p.Warnings[0].Message : inProgress > 0 ? $"{inProgress} project{(inProgress == 1 ? "" : "s")} in progress" : "No active projects";
-        yield return Ui.Card(Ui.Text(line, p.Warnings.Count > 0 ? (p.Warnings[0].Severity == WarningSeverity.Danger ? Theme.Danger : Theme.Warning) : Theme.Muted, 12, wrap: false));
+        var projKids = new List<UIElement>
+        {
+            Ui.Text(line, p.Warnings.Count > 0 ? (p.Warnings[0].Severity == WarningSeverity.Danger ? Theme.Danger : Theme.Warning) : Theme.Muted, 12, wrap: false),
+        };
+        if (s.Todos.ActiveCount > 0)
+        {
+            var todoLine = s.Todos.ClaimedCount > 0
+                ? $"To-Do: {s.Todos.ClaimedCount} claimed, {s.Todos.OpenCount} open"
+                : $"To-Do: {s.Todos.OpenCount} open";
+            projKids.Add(Ui.Text(todoLine, s.Todos.ClaimedCount > 0 ? Theme.Accent : Theme.Muted, 12, wrap: false));
+        }
+        yield return Ui.Card(projKids.ToArray());
     }
 }

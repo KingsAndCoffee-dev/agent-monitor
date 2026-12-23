@@ -237,6 +237,7 @@ struct CommandInfo: Equatable {
 final class Store: ObservableObject {
     @Published private(set) var agy = AgyFiles()
     @Published private(set) var claude = ClaudeFiles()
+    @Published private(set) var todos = TodoFiles()
     @Published private(set) var commands = CommandInfo()
     var onChange: (() -> Void)?
     /// From the last `agy usage --json`; set by Accounts on the main queue.
@@ -253,9 +254,10 @@ final class Store: ObservableObject {
 
     // Used on fileQueue only.
     private let agyRuns = ParseCache<AgyRun>()
-    private let agyLogs = ParseCache<AgyLog>()
+    private let agyLogs = ParseCache<(log: AgyLog, dir: String?)>()
     private let claudeRuns = ParseCache<ClaudeRun>()
-    private let transcripts = ParseCache<Transcript>()
+    private let transcripts = ParseCache<(transcript: Transcript, dir: String?)>()
+    private let todoLists = ParseCache<TodoList>()
     private let tokenLedger = TokenLedger()
 
     // MARK: Status
@@ -309,17 +311,23 @@ final class Store: ObservableObject {
 
     private func refreshFiles() {
         let now = Date()
-        let a = Consent.allows(.antigravity) ? readAgy(now) : AgyFiles()
-        let c = Consent.allows(.claude) ? readClaude(now) : ClaudeFiles()
+        let agyRes = Consent.allows(.antigravity) ? readAgy(now) : (AgyFiles(), nil)
+        let claudeRes = Consent.allows(.claude) ? readClaude(now) : (ClaudeFiles(), [])
+        var projectDirs: [String] = []
+        if let d = agyRes.1 { projectDirs.append(d) }
+        projectDirs.append(contentsOf: claudeRes.1)
+        let t = Consent.allows(.toolkit) ? readTodos(projectDirs: projectDirs) : TodoFiles()
         DispatchQueue.main.async {
-            if a != self.agy { self.agy = a }
-            if c != self.claude { self.claude = c }
+            if agyRes.0 != self.agy { self.agy = agyRes.0 }
+            if claudeRes.0 != self.claude { self.claude = claudeRes.0 }
+            if t != self.todos { self.todos = t }
             self.onChange?()
         }
     }
 
-    private func readAgy(_ now: Date) -> AgyFiles {
+    private func readAgy(_ now: Date) -> (AgyFiles, String?) {
         var out = AgyFiles()
+        var projectDir: String?
         let results = Files.list("/tmp") { $0.hasPrefix("agy") && $0.hasSuffix(".json") }
         agyRuns.keep(only: results)
         for f in results where out.run == nil {
@@ -332,16 +340,21 @@ final class Store: ObservableObject {
         }
         if let f = Files.info("/tmp/agy.log") {
             out.logModified = f.modified
-            out.log = agyLogs.get(f) { f in
-                Files.tailText(f, bytes: 200_000).map { Parse.agyLog($0.text, truncated: $0.truncated, now: now) }
-            } ?? AgyLog()
+            let parsed = agyLogs.get(f) { f in
+                Files.tailText(f, bytes: 200_000).map {
+                    (Parse.agyLog($0.text, truncated: $0.truncated, now: now),
+                     Parse.lastWorkspacePath(inAgyLog: $0.text, truncated: $0.truncated))
+                }
+            }
+            out.log = parsed?.log ?? AgyLog()
+            projectDir = parsed?.dir
             out.running = now.timeIntervalSince(f.modified) <= 60 && !out.log.ended
             if out.running { out.runningFor = out.log.runStart.map { max(0, now.timeIntervalSince($0)) } }
         }
         if let f = Files.info(NSHomeDirectory() + "/Library/Logs/antigravity-cli-daemon.log") {
             out.daemonLine = Files.tailText(f, bytes: 8_192).flatMap { Parse.lastLine($0.text) }
         }
-        return out
+        return (out, projectDir)
     }
 
     /// Headless `claude -p --output-format json` results, newest first: `/tmp/claude-*.json`
@@ -364,8 +377,9 @@ final class Store: ObservableObject {
         return files.filter { seen.insert($0.path).inserted }.sorted { $0.modified > $1.modified }
     }
 
-    private func readClaude(_ now: Date) -> ClaudeFiles {
+    private func readClaude(_ now: Date) -> (ClaudeFiles, [String]) {
         var out = ClaudeFiles()
+        var projectDirs: [String] = []
         let results = Self.claudeResultFiles()
         claudeRuns.keep(only: results)
         let all = results.compactMap { f in
@@ -405,7 +419,7 @@ final class Store: ObservableObject {
         let selected = Array(candidates.prefix(10))
         transcripts.keep(only: selected.map(\.file))
         out.transcripts = selected.compactMap { entry in
-            var parsed = transcripts.get(entry.file) { f in
+            guard let hit = transcripts.get(entry.file, parse: { f in
                 guard let t = Files.tailText(f, bytes: 262_144) else { return nil }
                 var parsed = Parse.transcript(t.text, truncated: t.truncated)
                 parsed.id = String((f.path as NSString).lastPathComponent.prefix(8))
@@ -415,13 +429,73 @@ final class Store: ObservableObject {
                     parsed.projectKey = proj.key
                     parsed.projectName = proj.name
                 }
-                return parsed
-            }
-            parsed?.todayTokens = today[entry.file.path]
+                let dir = Parse.lastCwdPath(inTranscript: t.text, truncated: t.truncated)
+                return (parsed, dir)
+            }) else { return nil }
+            if let dir = hit.dir { projectDirs.append(dir) }
+            var parsed = hit.transcript
+            parsed.todayTokens = today[entry.file.path]
             return parsed
         }
         out.running = selected.first.map { now.timeIntervalSince($0.file.modified) <= 90 } ?? false
-        return out
+        return (out, projectDirs)
+    }
+
+    /// True when a project folder looks like it uses Project Toolkit (`toolkit/` folder or `gate.json`).
+    static func hasProjectToolkit(at dir: String) -> Bool {
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: dir + "/toolkit", isDirectory: &isDir), isDir.boolValue {
+            return true
+        }
+        return Files.info(dir + "/gate.json") != nil
+    }
+
+    /// Optional Project Toolkit to-do file inside a project folder: `AI-TODO.md`, or `TODO.md` when Project Toolkit is present.
+    static func projectTodoFile(in dir: String) -> FileInfo? {
+        if let f = Files.info(dir + "/AI-TODO.md"), f.size <= 262_144 { return f }
+        if hasProjectToolkit(at: dir), let f = Files.info(dir + "/TODO.md"), f.size <= 262_144 { return f }
+        return nil
+    }
+
+    /// Reads optional Project Toolkit AI to-do lists (`~/AI-TODO.md` and project-local lists).
+    /// Returns empty when Project Toolkit is not in use.
+    static func readTodos(
+        home: String = NSHomeDirectory(),
+        projectDirs: [String],
+        cache: ParseCache<TodoList>? = nil
+    ) -> TodoFiles {
+        var lists: [TodoList] = []
+        var kept: [FileInfo] = []
+        var seenPaths = Set<String>()
+
+        func load(_ f: FileInfo, id: String, name: String, projectKey: String?) {
+            guard f.size <= 262_144, seenPaths.insert(f.path).inserted else { return }
+            kept.append(f)
+            let parse: (FileInfo) -> TodoList? = { file in
+                guard let data = Files.tail(file, bytes: 262_144)?.data else { return nil }
+                let text = String(decoding: data, as: UTF8.self)
+                return Parse.todoList(text, id: id, name: name, projectKey: projectKey, modified: file.modified)
+            }
+            if let list = cache?.get(f, parse: parse) ?? parse(f) {
+                lists.append(list)
+            }
+        }
+
+        if let homeTodo = Files.info(home + "/AI-TODO.md") {
+            load(homeTodo, id: "home", name: "AI-TODO", projectKey: nil)
+        }
+        var seenDirs = Set<String>([home])
+        for dir in projectDirs where seenDirs.insert(dir).inserted {
+            guard let f = projectTodoFile(in: dir),
+                  let proj = Parse.projectFromPath(dir) else { continue }
+            load(f, id: proj.key, name: proj.name, projectKey: proj.key)
+        }
+        cache?.keep(only: kept)
+        return TodoFiles(lists: lists)
+    }
+
+    private func readTodos(projectDirs: [String]) -> TodoFiles {
+        Self.readTodos(projectDirs: projectDirs, cache: todoLists)
     }
 
     /// Command output is never logged, only what went wrong.

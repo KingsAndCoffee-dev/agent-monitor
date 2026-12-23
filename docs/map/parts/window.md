@@ -8,7 +8,7 @@ Files: `Sources/App.swift`, `Sources/Windows.swift`, `Sources/Views.swift`, `Sou
 ## Panel
 - `MonitorPanel` (an `NSPanel`) hosts `RootView`. Its frame is saved as `AgentMonitorPanel`; `detailedPanelSize` is restored when Simple view turns off. Size limits per mode come from `applySizeLimits(to:simple:)`; Simple view is fixed at `Theme.simpleWidth`. In Simple view `fitSimpleHeight` records the height the content wants, and `applySimpleHeightFit` eases the panel there after `fitDelay` / `fitDelayAfterDrag` (`resizePanel(to:eased:)`).
 - `RootView` tabs: `MonitorTab` (Antigravity, Claude Code, Grok, Projects). Projects is always shown; the others follow their Show … tab settings (at least one agent stays visible). One tab at a time, one column of cards; the panel's width is capped at `Theme.panelMaxWidth`.
-- Detailed views: `AgyView`, `ClaudeView` (tokens today, Recent sessions capped at 5), `ProjectsView`, `UsageBar`. Simple view: `SimpleAgentCard`, `SimpleProjectsCard`, `GrokUsageCard`.
+- Detailed views: `AgyView`, `ClaudeView` (tokens today, Recent sessions capped at 5), `ProjectsView` (plus optional `TodoCard` when Project Toolkit to-do lists exist), `UsageBar`. Simple view: `SimpleAgentCard`, `SimpleProjectsCard`, `GrokUsageCard`.
 - Shared views: `DaemonStatusBar`, `WarningRow`, `Row`, `Pill`, `Card`, `DragArea`.
 - Left-click the menu-bar icon to show or hide; right-click for Quit.
 

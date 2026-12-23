@@ -12,7 +12,7 @@ public sealed class AppSettings
 
     int refreshSeconds = 5;
     bool showAntigravity = true, showClaude = true, showGrok = true, pinned = true, simpleView, readGrokBotCache;
-    bool allowClaude, allowAntigravity, allowGrok;
+    bool allowClaude, allowAntigravity, allowGrok, allowToolkit;
     int consentVersion;
 
     public int RefreshSeconds { get => refreshSeconds; set => Set(ref refreshSeconds, Intervals.Contains(value) ? value : 5); }
@@ -28,12 +28,13 @@ public sealed class AppSettings
     public bool AllowClaude => allowClaude && !NeedsConsent;
     public bool AllowAntigravity => allowAntigravity && !NeedsConsent;
     public bool AllowGrok => allowGrok && !NeedsConsent;
+    public bool AllowToolkit => allowToolkit && !NeedsConsent;
     public bool NeedsConsent => consentVersion < Consent.Version;
 
     /// Records the user's answer.
-    public void Allow(bool claude, bool antigravity, bool grok)
+    public void Allow(bool claude, bool antigravity, bool grok, bool toolkit = false)
     {
-        allowClaude = claude; allowAntigravity = antigravity; allowGrok = grok;
+        allowClaude = claude; allowAntigravity = antigravity; allowGrok = grok; allowToolkit = toolkit;
         consentVersion = Consent.Version;
         Save();
         Changed?.Invoke();
@@ -61,7 +62,7 @@ public sealed class AppSettings
     sealed record Stored(int RefreshSeconds = 5, bool ShowAntigravity = true, bool ShowClaude = true, bool ShowGrok = true,
         bool Pinned = true, bool SimpleView = false, double? Left = null, double? Top = null, double? Width = null, double? Height = null,
         bool ReadGrokBotCache = false,
-        bool AllowClaude = false, bool AllowAntigravity = false, bool AllowGrok = false, int ConsentVersion = 0);
+        bool AllowClaude = false, bool AllowAntigravity = false, bool AllowGrok = false, int ConsentVersion = 0, bool AllowToolkit = false);
 
     static string FilePath => Path.Combine(Paths.AppData, "settings.json");
 
@@ -76,7 +77,7 @@ public sealed class AppSettings
                 s.showAntigravity = v.ShowAntigravity || !v.ShowClaude;
                 s.showClaude = v.ShowClaude || !v.ShowAntigravity;
                 s.showGrok = v.ShowGrok; s.readGrokBotCache = v.ReadGrokBotCache;
-                s.allowClaude = v.AllowClaude; s.allowAntigravity = v.AllowAntigravity; s.allowGrok = v.AllowGrok; s.consentVersion = v.ConsentVersion; s.pinned = v.Pinned; s.simpleView = v.SimpleView;
+                s.allowClaude = v.AllowClaude; s.allowAntigravity = v.AllowAntigravity; s.allowGrok = v.AllowGrok; s.allowToolkit = v.AllowToolkit; s.consentVersion = v.ConsentVersion; s.pinned = v.Pinned; s.simpleView = v.SimpleView;
                 s.Left = v.Left; s.Top = v.Top; s.Width = v.Width; s.Height = v.Height;
             }
         }
@@ -91,7 +92,7 @@ public sealed class AppSettings
             Directory.CreateDirectory(Paths.AppData);
             File.WriteAllText(FilePath, JsonSerializer.Serialize(new Stored(refreshSeconds, showAntigravity, showClaude, showGrok,
                 pinned, simpleView, Left, Top, Width, Height, readGrokBotCache,
-                allowClaude, allowAntigravity, allowGrok, consentVersion)));
+                allowClaude, allowAntigravity, allowGrok, consentVersion, allowToolkit)));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

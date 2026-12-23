@@ -99,6 +99,39 @@ struct AuthStatus: Decodable, Equatable {
     }
 }
 
+enum TodoStatus: String, Equatable {
+    case claimed, open, done
+}
+
+struct TodoItem: Equatable, Identifiable {
+    let id: String
+    let section: String
+    let status: TodoStatus
+    let title: String
+    let owner: String?
+}
+
+struct TodoList: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let projectKey: String?
+    let modified: Date
+    let items: [TodoItem]
+    let doneCount: Int
+
+    var claimedCount: Int { items.filter { $0.status == .claimed }.count }
+    var openCount: Int { items.filter { $0.status == .open }.count }
+}
+
+struct TodoFiles: Equatable {
+    var lists: [TodoList] = []
+
+    var claimedCount: Int { lists.reduce(0) { $0 + $1.claimedCount } }
+    var openCount: Int { lists.reduce(0) { $0 + $1.openCount } }
+    var activeCount: Int { claimedCount + openCount }
+    var isEmpty: Bool { lists.isEmpty }
+}
+
 let notAvailable = "Not available"
 
 enum Parse {
@@ -770,6 +803,102 @@ enum Parse {
     }
 
     static func auth(_ data: Data) -> AuthStatus? { try? JSONDecoder().decode(AuthStatus.self, from: data) }
+
+    /// Normalises a workspace/cwd path for local file checks (never shown or logged).
+    static func cleanLocalPath(_ raw: String) -> String? {
+        var clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.hasPrefix("file://") {
+            clean = String(clean.dropFirst("file://".count))
+            clean = clean.removingPercentEncoding ?? clean
+        }
+        while clean.count > 1 && clean.hasSuffix("/") { clean.removeLast() }
+        guard !clean.isEmpty, clean != "/" else { return nil }
+        return clean
+    }
+
+    /// Last workspace path mentioned in an agy log tail, for optional local Project Toolkit checks only.
+    static func lastWorkspacePath(inAgyLog text: String, truncated: Bool) -> String? {
+        var found: String?
+        for sub in lines(text, dropFirst: truncated) {
+            let line = String(sub)
+            if let m = workspacePathRE.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+               let r = Range(m.range(at: 1), in: line),
+               let clean = cleanLocalPath(String(line[r])) {
+                found = clean
+            }
+        }
+        return found
+    }
+
+    /// Last cwd mentioned in a Claude transcript tail, for optional local Project Toolkit checks only.
+    static func lastCwdPath(inTranscript text: String, truncated: Bool) -> String? {
+        struct CwdLine: Decodable { var cwd: String? }
+        let decoder = JSONDecoder()
+        var found: String?
+        for line in lines(text, dropFirst: truncated) where line.contains("\"cwd\"") {
+            if let l = try? decoder.decode(CwdLine.self, from: Data(line.utf8)),
+               let cwd = l.cwd, let clean = cleanLocalPath(cwd) {
+                found = clean
+            }
+        }
+        return found
+    }
+
+    /// Parses a Markdown AI-TODO / TODO file used with Project Toolkit.
+    /// Keeps open (`- [ ]`) and claimed (`- [~]`) items (capped at 50), counts done (`- [x]`),
+    /// and masks any email addresses.
+    static func todoList(
+        _ text: String,
+        id: String,
+        name: String,
+        projectKey: String? = nil,
+        modified: Date = Date()
+    ) -> TodoList {
+        var section = ""
+        var items: [TodoItem] = []
+        var doneCount = 0
+
+        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("## ") && !trimmed.hasPrefix("###") {
+                section = oneLine(maskEmails(String(trimmed.dropFirst(3))), max: 40)
+                continue
+            }
+            guard trimmed.count >= 6 else { continue }
+            let chars = Array(trimmed)
+            guard (chars[0] == "-" || chars[0] == "*"),
+                  chars[1] == " ", chars[2] == "[", chars[4] == "]", chars[5] == " " else { continue }
+            let status: TodoStatus
+            switch chars[3] {
+            case " ": status = .open
+            case "~": status = .claimed
+            case "x", "X": status = .done
+            default: continue
+            }
+            if status == .done {
+                doneCount += 1
+                continue
+            }
+            guard items.count < 50 else { continue }
+            let body = String(chars[6...]).trimmingCharacters(in: .whitespaces)
+            guard !body.isEmpty else { continue }
+
+            var rawTitle = body
+            var owner: String?
+            if status == .claimed, body.hasSuffix(")"), let openIdx = body.range(of: " (", options: .backwards) {
+                let inside = String(body[openIdx.upperBound..<body.index(before: body.endIndex)])
+                    .trimmingCharacters(in: .whitespaces)
+                if !inside.isEmpty && inside.count <= 40 {
+                    owner = oneLine(maskEmails(inside), max: 40)
+                    rawTitle = String(body[..<openIdx.lowerBound]).trimmingCharacters(in: .whitespaces)
+                }
+            }
+            let title = oneLine(maskEmails(rawTitle), max: 120)
+            guard !title.isEmpty else { continue }
+            items.append(TodoItem(id: "\(id)-\(items.count)", section: section, status: status, title: title, owner: owner))
+        }
+        return TodoList(id: id, name: oneLine(name, max: 40), projectKey: projectKey, modified: modified, items: items, doneCount: doneCount)
+    }
 }
 
 enum Fmt {
