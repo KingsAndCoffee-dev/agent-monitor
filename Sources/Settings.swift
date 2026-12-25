@@ -32,7 +32,7 @@ final class AppSettings: ObservableObject {
     init() {
         defaults.register(defaults: ["refreshSeconds": 5, "showAntigravity": true,
                                      "showClaude": true, "showGrok": true, "pinned": true, "readGrokBotCache": false,
-                                     "simpleView": false])
+                                     "simpleView": true])
         let saved = defaults.integer(forKey: "refreshSeconds")
         refreshSeconds = Self.intervals.contains(saved) ? saved : 5
         let agy = defaults.bool(forKey: "showAntigravity")
