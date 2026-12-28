@@ -43,12 +43,30 @@ enum Command {
         func stop() { pipe.fileHandleForReading.readabilityHandler = nil }
     }
 
+    var probeName: String? {
+        switch self {
+        case .agyDaemon: return "agy-daemon"
+        case .agyUsage: return "agy-usage"
+        case .claudeAuth: return "claude-auth"
+        case .claudeLogout: return nil
+        }
+    }
+
     /// A process ready to start, or nil if the tool is not installed.
     func process() -> Process? {
         var env = ProcessInfo.processInfo.environment
         var dirs: [String] = [NSHomeDirectory() + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
         dirs += (env["PATH"] ?? "/usr/bin:/bin").split(separator: ":").map { String($0) }
         env["PATH"] = dirs.joined(separator: ":")
+        let doctor = NSHomeDirectory() + "/bin/workflow-doctor"
+        if let probe = probeName, FileManager.default.isExecutableFile(atPath: doctor) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: doctor)
+            process.arguments = ["--probe", probe]
+            process.environment = env
+            process.currentDirectoryURL = URL(fileURLWithPath: "/")
+            return process
+        }
         guard let exe = dirs.map({ $0 + "/" + tool })
             .first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return nil }
         let process = Process()
