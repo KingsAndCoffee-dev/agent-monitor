@@ -1,6 +1,14 @@
 {
   "steps": [
     {
+      "name": "instruction",
+      "fast": true,
+      "run": [
+        "python3",
+        "../project-toolkit/tools/instruction_check.py"
+      ]
+    },
+    {
       "name": "tree",
       "fast": true,
       "run": [
@@ -16,6 +24,50 @@
         "../project-toolkit/tools/secret_scan.mjs",
         "."
       ]
+    },
+    {
+      "name": "lint",
+      "fast": true,
+      "run": [
+        "bash",
+        "-n",
+        "build.sh"
+      ]
+    },
+    {
+      "name": "build",
+      "fast": false,
+      "run": [
+        "bash",
+        "build.sh"
+      ]
+    },
+    {
+      "name": "tests",
+      "fast": false,
+      "run": [
+        "build-output/AgentMonitor.app/Contents/MacOS/AgentMonitor",
+        "--selftest"
+      ]
+    },
+    {
+      "name": "ui",
+      "fast": true,
+      "run": [
+        "python3",
+        "../project-toolkit/tools/ui_check.py",
+        "site/app",
+        "web/Server/wwwroot"
+      ]
     }
+  ],
+  "required": [
+    "instruction",
+    "tree",
+    "secrets",
+    "lint",
+    "build",
+    "tests",
+    "ui"
   ]
 }

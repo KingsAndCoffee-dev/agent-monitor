@@ -15,7 +15,7 @@ enum Command {
     }
 
     /// Seconds `run` waits. Usage and sign-out may use the network.
-    private var timeout: Double { self == .agyUsage || self == .claudeLogout ? 30 : 15 }
+    private var timeout: Double { self == .agyUsage || self == .claudeLogout ? 45 : 30 }
 
     enum Outcome { case output(Data, errors: Data, exit: Int32), notFound, timedOut, failed }
 

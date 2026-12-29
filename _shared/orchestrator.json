@@ -1,0 +1,64 @@
+{
+  "active_chair": "claude",
+  "lanes": {
+    "review": {
+      "role": "build",
+      "ai": "claude",
+      "status": "done",
+      "updated": 1798319370
+    },
+    "crema-tour-qa": {
+      "role": "build",
+      "ai": "gemini",
+      "status": "fail(1)",
+      "updated": 1798387044
+    },
+    "crema-tour-accessibility": {
+      "role": "review",
+      "ai": "claude",
+      "status": "done",
+      "updated": 1798387064
+    },
+    "agent-monitor": {
+      "role": "build",
+      "ai": "local",
+      "status": "done",
+      "updated": 1798430895
+    }
+  },
+  "decisions": [],
+  "policy": {
+    "sensitive_blocks_free_gemini": true
+  },
+  "set_at": 1798315469,
+  "usage_snapshot": {
+    "agy": {
+      "status": "throttled",
+      "5h": 99.4,
+      "wk": 71.4
+    },
+    "codex": {
+      "status": "throttled",
+      "5h": 99.0,
+      "wk": 16.0
+    },
+    "claude": {
+      "status": "ok",
+      "5h": null,
+      "wk": null
+    },
+    "gemini": {
+      "status": "ok",
+      "5h": null,
+      "wk": null
+    },
+    "local": {
+      "status": "ok",
+      "5h": 0.0,
+      "wk": null
+    }
+  },
+  "previous_chair": "codex",
+  "handoff_at": 1798325796,
+  "goal": "Continue Crema Clip UI overhaul in /Users/stephenkimball/Developer/crema-clip. Preserve workflows, coffee identity and concurrent edits. Read AGENTS.md. Only my edits are web/app/globals.css and glow.css, both already dirty (dim overlays and floating surface edits by others). No commit."
+}
