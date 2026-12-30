@@ -5,12 +5,18 @@ enum Theme {
     static let bg = Color(hex: 0x0E1013)            // tint over the window glass
     static let glass = Color.white.opacity(0.06)    // lifts a card off that glass
     static let highlight = Color.white.opacity(0.14) // selected tab, bar track
+    static let hairline = Color.white.opacity(0.10)  // subtle divider inside cards
     static let text = Color(hex: 0xE8EDF2)
     static let muted = Color(hex: 0xBAC3CC)
     static let accent = Color(hex: 0x3DD6C6)
     static let success = Color(hex: 0x6FCB8A)
     static let warning = Color(hex: 0xE0B44A)
     static let danger = Color(hex: 0xE0616A)
+
+    // Named corner radius scale (no pill/capsule shapes)
+    static let radiusSm: CGFloat = 4
+    static let radiusMd: CGFloat = 8
+    static let radiusLg: CGFloat = 10
 
     // Smallest window sizes. Height can grow to the screen; width stops at one column.
     static let panelMin = NSSize(width: 320, height: 260)
@@ -29,6 +35,22 @@ enum Theme {
         case .idle, .unknown: return muted
         case .notSignedIn: return warning
         case .error: return danger
+        }
+    }
+
+    static func color(_ level: PressureLevel) -> Color {
+        switch level {
+        case .normal: return success
+        case .elevated: return accent
+        case .high: return warning
+        case .critical: return danger
+        }
+    }
+
+    static func color(_ kind: HogKind) -> Color {
+        switch kind {
+        case .runawayLeak, .memoryHog: return danger
+        case .cpuHog, .backgroundHog: return warning
         }
     }
 }

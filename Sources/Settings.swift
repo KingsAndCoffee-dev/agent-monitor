@@ -20,6 +20,10 @@ final class AppSettings: ObservableObject {
     @Published var showClaude: Bool { didSet { defaults.set(showClaude, forKey: "showClaude") } }
     /// Grok is not an agent, so it can be hidden even when it is the last usage tab.
     @Published var showGrok: Bool { didSet { defaults.set(showGrok, forKey: "showGrok") } }
+    /// Native macOS RAM, swap, CPU, and process hog monitor tab.
+    @Published var showSystem: Bool { didSet { defaults.set(showSystem, forKey: "showSystem") } }
+    /// Ask confirmation before quitting or restarting an app from the System tab.
+    @Published var confirmProcessActions: Bool { didSet { defaults.set(confirmProcessActions, forKey: "confirmProcessActions") } }
     /// Grok Bot's cache is an unofficial source, so reading it is opt-in.
     @Published var readGrokBotCache: Bool { didSet { defaults.set(readGrokBotCache, forKey: "readGrokBotCache") } }
     /// The one state behind both the push pin and "Always on top".
@@ -31,7 +35,8 @@ final class AppSettings: ObservableObject {
 
     init() {
         defaults.register(defaults: ["refreshSeconds": 5, "showAntigravity": true,
-                                     "showClaude": true, "showGrok": true, "pinned": true, "readGrokBotCache": false,
+                                     "showClaude": true, "showGrok": true, "showSystem": true,
+                                     "confirmProcessActions": true, "pinned": true, "readGrokBotCache": false,
                                      "simpleView": true])
         let saved = defaults.integer(forKey: "refreshSeconds")
         refreshSeconds = Self.intervals.contains(saved) ? saved : 5
@@ -40,6 +45,8 @@ final class AppSettings: ObservableObject {
         showAntigravity = agy || !claude
         showClaude = claude || !agy
         showGrok = defaults.bool(forKey: "showGrok")
+        showSystem = defaults.bool(forKey: "showSystem")
+        confirmProcessActions = defaults.bool(forKey: "confirmProcessActions")
         pinned = defaults.bool(forKey: "pinned")
         readGrokBotCache = defaults.bool(forKey: "readGrokBotCache")
         simpleView = defaults.bool(forKey: "simpleView")

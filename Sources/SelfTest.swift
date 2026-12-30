@@ -87,6 +87,7 @@ enum SelfTest {
         grokStatusTests(check)
         streamDeckTests(check)
         todoTests(check)
+        systemMonitorTests(check)
         return ok
     }
 
@@ -862,5 +863,41 @@ enum SelfTest {
         let withHome = Store.readTodos(home: emptyHome, projectDirs: [toolkitProj])
         check("home AI-TODO.md and toolkit project list both load",
               withHome.lists.count == 2 && withHome.claimedCount == 1 && withHome.openCount == 2)
+    }
+
+    private static func systemMonitorTests(_ check: (String, Bool) -> Void) {
+        let collector = MetricsCollector()
+        _ = collector.sample(frontmostBundleID: nil)
+        Thread.sleep(forTimeInterval: 0.25)
+        let snap = collector.sample(frontmostBundleID: nil)
+
+        check("system memory metrics populated",
+              snap.memory.totalBytes > 0 && snap.memory.usedBytes > 0 && snap.memory.usedBytes <= snap.memory.totalBytes)
+        check("system cpu metrics populated",
+              snap.cpu.coreCount > 0 && snap.cpu.totalPercent >= 0 && snap.cpu.totalPercent <= 100.1)
+        check("system process groups populated",
+              snap.trackedProcessCount > 0 && !snap.groupsByMemory.isEmpty)
+
+        let helperPath = "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)"
+        check("bundle path collapses nested helper app",
+              collector.extractTopAppBundlePath(from: helperPath) == "/Applications/Google Chrome.app"
+              && collector.extractTopAppBundlePath(from: "/usr/bin/python3") == nil)
+
+        let leakSeries: [UInt64] = [300, 340, 390, 450, 520].map { $0 * 1_048_576 }
+        let leakAlerts = MetricsCollector.evaluateAlerts(
+            footprints: leakSeries, totalMem: leakSeries.last!, totalCPU: 15, highCPUStreak: 0,
+            isBackground: true, isProtected: false, totalRAM: 32 * 1_073_741_824, memoryPressure: .normal)
+        check("system monitor detects runaway leak", leakAlerts.contains(.runawayLeak))
+
+        let cpuAlerts = MetricsCollector.evaluateAlerts(
+            footprints: [100 * 1_048_576], totalMem: 100 * 1_048_576, totalCPU: 165.0, highCPUStreak: 2,
+            isBackground: false, isProtected: false, totalRAM: 32 * 1_073_741_824, memoryPressure: .normal)
+        check("system monitor detects cpu hog", cpuAlerts.contains(.cpuHog))
+
+        let protectedAlerts = MetricsCollector.evaluateAlerts(
+            footprints: leakSeries, totalMem: 12 * 1_073_741_824, totalCPU: 250.0, highCPUStreak: 5,
+            isBackground: true, isProtected: true, totalRAM: 32 * 1_073_741_824, memoryPressure: .critical)
+        check("protected system process never alerts", protectedAlerts.isEmpty)
+        check("system byte formatting", Fmt.bytes(2 * 1_073_741_824) == "2.00 GB" && Fmt.bytes(512 * 1_048_576) == "512 MB")
     }
 }

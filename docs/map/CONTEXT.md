@@ -39,6 +39,7 @@ outside files + CLI commands          (inputs.md)
 | Sign in / out, Antigravity or Grok usage, the Grok tab | `parts/accounts.md` |
 | Claude token counts (today, per session) | `parts/reading.md` (TokenLedger) |
 | Panel, tabs, Simple view, Settings, error log, theme | `parts/window.md`, and `design-rules.md` first |
+| macOS System/Resource monitor (RAM, swap, CPU, hogs, Quit/Restart) | `Sources/SystemViews.swift`, `Sources/MetricsCollector.swift`, `Sources/SystemStore.swift`, `Sources/ProcessActions.swift` |
 | Build, self-test, install, launch at login | `parts/build.md` |
 | The Stream Deck pack saved from Settings (`streamdeck/`, Swift and C# exporters) | `parts/window.md` (Settings) |
 | The Windows version (C#, WPF, its own build and self-test) | `parts/windows.md` |

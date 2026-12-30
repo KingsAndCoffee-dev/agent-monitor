@@ -6,6 +6,8 @@ struct PanelActions {
     var openSettings: () -> Void
     /// Simple view: how many points taller (or shorter) the panel needs to be.
     var fitHeight: (CGFloat) -> Void
+    var quitGroup: (AppGroup) -> Void
+    var restartGroup: (AppGroup) -> Void
 }
 
 /// Content height minus visible height in Simple view.
@@ -36,19 +38,22 @@ final class PanelLayoutState: ObservableObject {
 }
 
 enum MonitorTab: String, CaseIterable {
-    case antigravity = "Antigravity", claude = "Claude Code", grok = "Grok", projects = "Projects"
+    case antigravity = "Antigravity", claude = "Claude Code", grok = "Grok", projects = "Projects", system = "System"
 }
 
 struct RootView: View {
     @ObservedObject var store: Store
+    @ObservedObject var resources: ResourceStore
     @ObservedObject var settings: AppSettings
     @ObservedObject var accounts: Accounts
     let actions: PanelActions
     @AppStorage("selectedTab") private var tab = MonitorTab.antigravity
     @StateObject private var layout: PanelLayoutState
 
-    init(store: Store, settings: AppSettings, accounts: Accounts, actions: PanelActions, initialWidth: CGFloat = 0) {
+    init(store: Store, resources: ResourceStore, settings: AppSettings, accounts: Accounts,
+         actions: PanelActions, initialWidth: CGFloat = 0) {
         self.store = store
+        self.resources = resources
         self.settings = settings
         self.accounts = accounts
         self.actions = actions
@@ -62,6 +67,7 @@ struct RootView: View {
             case .claude: return settings.showClaude
             case .grok: return settings.showGrok
             case .projects: return true
+            case .system: return settings.showSystem
             }
         }
     }
@@ -122,6 +128,8 @@ struct RootView: View {
             if snapshot.warnings.contains(where: { $0.severity == .danger }) { return Theme.danger }
             if !snapshot.warnings.isEmpty { return Theme.warning }
             return snapshot.inProgress.isEmpty ? Theme.muted : Theme.success
+        case .system:
+            return Theme.color(resources.snapshot.overallPressure)
         }
     }
 
@@ -140,6 +148,10 @@ struct RootView: View {
                     GrokUsageCard(state: accounts.grok, now: now)
                 case .projects:
                     ProjectsView(snapshot: snapshot, todos: store.todos)
+                case .system:
+                    SystemTabView(resources: resources,
+                                  onQuit: actions.quitGroup,
+                                  onRestart: actions.restartGroup)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -158,6 +170,14 @@ struct RootView: View {
                         simpleAgentCard(for: t, snapshot: snapshot, now: now)
                     }
                     SimpleProjectsCard(snapshot: snapshot, todos: store.todos, compact: true)
+                    if settings.showSystem {
+                        SystemSummaryCard(memory: resources.snapshot.memory,
+                                          cpu: resources.snapshot.cpu,
+                                          compact: true)
+                        if !resources.snapshot.alerts.isEmpty {
+                            AlertsCard(alerts: Array(resources.snapshot.alerts.prefix(2)))
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(8)

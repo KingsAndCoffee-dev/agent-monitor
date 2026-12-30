@@ -38,6 +38,7 @@ final class HostView: NSHostingView<RootView> {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings: AppSettings
     private let store: Store
+    private let resources: ResourceStore
     private let accounts: Accounts
     private let defaults = UserDefaults.standard
     private let frameName = "AgentMonitorPanel"     // AppKit saves this frame in UserDefaults
@@ -63,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.settings = settings
         let store = Store(settings: settings)
         self.store = store
+        self.resources = ResourceStore()
         accounts = Accounts(settings: settings, store: store)
         super.init()
     }
@@ -79,6 +81,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         store.onChange = { [weak self] in               // always called on the main queue
             self?.alertNewFailures()
+            self?.updateIcon()
+        }
+        resources.onChange = { [weak self] in
             self?.updateIcon()
         }
         Windows.shared.onAllClosed = { [weak self] in
@@ -104,8 +109,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // queue runs these after it is.
         settings.$refreshSeconds.removeDuplicates().receive(on: DispatchQueue.main)
             .sink { [weak self] seconds in
-                self?.store.start(every: seconds)
-                self?.accounts.schedule(every: seconds)
+                guard let self else { return }
+                self.store.start(every: seconds)
+                self.accounts.schedule(every: seconds)
+                if self.settings.showSystem { self.resources.start(every: seconds) }
+            }
+            .store(in: &subscriptions)
+        settings.$showSystem.removeDuplicates().receive(on: DispatchQueue.main)
+            .sink { [weak self] show in
+                guard let self else { return }
+                if show { self.resources.start(every: self.settings.refreshSeconds) }
+                else { self.resources.stop() }
+                self.updateIcon()
             }
             .store(in: &subscriptions)
         NotificationCenter.default.publisher(for: AppSettings.permissionsChanged).receive(on: DispatchQueue.main)
@@ -251,7 +266,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let actions = PanelActions(
             close: { [weak self] in self?.setPanel(visible: false) },
             openSettings: { [weak self] in self?.openSettings() },
-            fitHeight: { [weak self] overflow in self?.fitSimpleHeight(by: overflow) })
+            fitHeight: { [weak self] overflow in self?.fitSimpleHeight(by: overflow) },
+            quitGroup: { [weak self] group in self?.requestQuit(group) },
+            restartGroup: { [weak self] group in self?.requestRestart(group) })
         // Restore the frame before SwiftUI is attached. Assigning an NSHostingView
         // as the content view and then calling setFrame/setContentSize during its
         // first layout is what logged layoutSubtreeIfNeeded recursion.
@@ -259,7 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if p.setFrameUsingName(frameName) { frame = p.frame }
         p.setFrame(clamp(frame), display: false)
 
-        let host = HostView(rootView: RootView(store: store, settings: settings,
+        let host = HostView(rootView: RootView(store: store, resources: resources, settings: settings,
                                                accounts: accounts, actions: actions,
                                                initialWidth: p.frame.width))
         host.sizingOptions = []
@@ -417,6 +434,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var lines = ["Agent Monitor: \(status.rawValue)" + (settings.simpleView ? " (Simple view)" : "")]
         if settings.showAntigravity { lines.append("Antigravity: \(store.agyStatus.rawValue)") }
         if settings.showClaude { lines.append("Claude Code: \(store.claudeStatus.rawValue)") }
+        if settings.showSystem && resources.snapshot.memory.totalBytes > 0 {
+            let m = resources.snapshot.memory, c = resources.snapshot.cpu
+            lines.append("System (\(resources.snapshot.overallPressure.rawValue)): RAM \(Fmt.bytes(m.usedBytes))/\(Fmt.bytes(m.totalBytes)) · CPU \(Fmt.percent(c.totalPercent))")
+        }
         let toolTip = lines.joined(separator: "\n")
         if toolTip != shownToolTip {
             shownToolTip = toolTip
@@ -439,5 +460,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(withTitle: "Quit Agent Monitor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+    }
+
+    // MARK: System Process Actions
+
+    private func requestQuit(_ group: AppGroup) {
+        guard group.canQuit else { return }
+        if !settings.confirmProcessActions {
+            applyQuit(group, force: false)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Quit \(group.displayName)?"
+        alert.informativeText = "Using \(Fmt.bytes(group.totalFootprintBytes)) RAM across \(group.processCount) process(es). Unsaved work may be lost."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Force Quit")
+        NSApp.activate(ignoringOtherApps: true)
+        let response = alert.runModal()
+        if response == .alertSecondButtonReturn {
+            applyQuit(group, force: false)
+        } else if response == .alertThirdButtonReturn {
+            applyQuit(group, force: true)
+        }
+    }
+
+    private func applyQuit(_ group: AppGroup, force: Bool) {
+        switch ProcessActions.quit(group, force: force) {
+        case .ok(let msg), .failed(let msg):
+            resources.showNotice(msg)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            self?.resources.refreshNow()
+        }
+    }
+
+    private func requestRestart(_ group: AppGroup) {
+        guard group.canRestart else { return }
+        if !settings.confirmProcessActions {
+            applyRestart(group)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Restart \(group.displayName)?"
+        alert.informativeText = "Closes \(group.displayName) (\(Fmt.bytes(group.totalFootprintBytes)) RAM) and relaunches it cleanly."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Restart")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertSecondButtonReturn {
+            applyRestart(group)
+        }
+    }
+
+    private func applyRestart(_ group: AppGroup) {
+        resources.showNotice("Restarting \(group.displayName)…")
+        ProcessActions.restart(group) { [weak self] result in
+            switch result {
+            case .ok(let msg), .failed(let msg):
+                self?.resources.showNotice(msg)
+            }
+            self?.resources.refreshNow()
+        }
     }
 }

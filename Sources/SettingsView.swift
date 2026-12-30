@@ -83,6 +83,8 @@ struct SettingsView: View {
         toggle("Show Claude tab", $settings.showClaude)
             .disabled(settings.showClaude && !settings.showAntigravity)
         toggle("Show Grok tab", $settings.showGrok)
+        toggle("Show System tab (RAM / CPU)", $settings.showSystem)
+        toggle("Confirm before quitting apps", $settings.confirmProcessActions)
         toggle("Launch at login", Binding(get: { settings.launchAtLogin },
                                           set: { settings.setLaunchAtLogin($0) }))
         if settings.launchAtLogin && !FileManager.default.isExecutableFile(atPath: LaunchAgent.installedExecutable) {
