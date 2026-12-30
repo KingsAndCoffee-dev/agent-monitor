@@ -237,6 +237,9 @@ enum SelfTest {
         let logged = (try? String(contentsOf: log.file, encoding: .utf8)) ?? ""
         check("usage log adds a line only when a figure changes",
               logged.split(separator: "\n").count == 1 && logged.contains("60% used"))
+        let jsonl = (try? String(contentsOf: log.eventsFile(for: now), encoding: .utf8)) ?? ""
+        check("usage log also appends structured daily JSONL",
+              jsonl.split(separator: "\n").count == 1 && jsonl.contains("\"used_pct\":60"))
 
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("am-selftest-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

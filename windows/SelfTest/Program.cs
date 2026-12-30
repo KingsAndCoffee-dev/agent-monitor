@@ -263,6 +263,8 @@ var sample = new[] { new UsageLimit(null, "Weekly limit", 40, true, null) };
 ulog.Record("antigravity", sample, now); ulog.Record("antigravity", sample, now.AddMinutes(1));
 var logged = File.ReadAllLines(ulog.File);
 Check(logged.Length == 1 && logged[0].EndsWith("60% used"), "usage log adds a line only when a figure changes");
+var ujsonl = File.ReadAllLines(ulog.EventsFile(now));
+Check(ujsonl.Length == 1 && ujsonl[0].Contains("\"used_pct\":60"), "usage log also appends structured daily JSONL");
 
 // MARK: Error log
 var elog = new ErrorLog(Path.Combine(root, "elog"), maxBytes: 400, repeatWindow: TimeSpan.FromMinutes(10));
