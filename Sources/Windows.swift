@@ -51,7 +51,7 @@ final class Windows: NSObject {
             item.submenu = menu
             main.addItem(item)
         }
-        submenu("Agent Monitor", [("Quit Agent Monitor", #selector(NSApplication.terminate(_:)), "q")])
+        submenu("Percolator Agent Monitor", [("Quit Percolator Agent Monitor", #selector(NSApplication.terminate(_:)), "q")])
         submenu("Edit", [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"),
                          ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"),
                          ("Paste", #selector(NSText.paste(_:)), "v"),

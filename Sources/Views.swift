@@ -213,7 +213,7 @@ struct RootView: View {
         HStack(spacing: 8) {
             Circle().fill(Theme.color(store.overall)).frame(width: 8, height: 8)
                 .accessibilityLabel("Overall status: \(store.overall.rawValue)")
-            Text("Agent Monitor").font(.callout.weight(.semibold))
+            Text("Percolator").font(.callout.weight(.semibold))
             Spacer()
             iconButton(settings.simpleView ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
                        settings.simpleView ? "Detailed view" : "Simple view",
@@ -410,8 +410,8 @@ struct UsageBar: View {
         let color = used >= 0.9 ? Theme.danger : (used >= 0.7 ? Theme.warning : Theme.accent)
         GeometryReader { g in
             ZStack(alignment: .leading) {
-                Capsule().fill(Theme.highlight)
-                Capsule().fill(color).frame(width: max(0, g.size.width * used))
+                RoundedRectangle(cornerRadius: 2).fill(Theme.highlight)
+                RoundedRectangle(cornerRadius: 2).fill(color).frame(width: max(0, g.size.width * used))
             }
         }
         .frame(height: 3)

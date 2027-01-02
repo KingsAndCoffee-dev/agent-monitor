@@ -252,7 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         p.standardWindowButton(.zoomButton)?.isHidden = true
         panelIsSimple = settings.simpleView
         Self.applySizeLimits(to: p, simple: panelIsSimple)
-        p.title = "Agent Monitor"
+        p.title = "Percolator Agent Monitor"
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = true
@@ -309,7 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
-        window.title = "Agent Monitor Settings"
+        window.title = "Percolator Agent Monitor Settings"
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.titlebarSeparatorStyle = .none
@@ -393,7 +393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
             button.imagePosition = .imageLeading
-            button.title = " Agent Monitor"
+            button.title = " Percolator Agent Monitor"
             button.target = self
             button.action = #selector(clicked)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -431,7 +431,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dockProgress.set(fraction: activity.dockFraction(now: now))
         MenuBarIcon.setPulsing(state == .running && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
                                on: button)
-        var lines = ["Agent Monitor: \(status.rawValue)" + (settings.simpleView ? " (Simple view)" : "")]
+        var lines = ["Percolator Agent Monitor: \(status.rawValue)" + (settings.simpleView ? " (Simple view)" : "")]
         if settings.showAntigravity { lines.append("Antigravity: \(store.agyStatus.rawValue)") }
         if settings.showClaude { lines.append("Claude Code: \(store.claudeStatus.rawValue)") }
         if settings.showSystem && resources.snapshot.memory.totalBytes > 0 {
@@ -445,7 +445,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let shownIcon, shownIcon == (status, state) { return }
         shownIcon = (status, state)
-        button.image = MenuBarIcon.image(state, description: "Agent Monitor: \(status.rawValue), \(state.rawValue)")
+        button.image = MenuBarIcon.image(state, description: "Percolator Agent Monitor: \(status.rawValue), \(state.rawValue)")
         // Problems keep their colour; otherwise the menu bar picks the tint.
         let isProblem = status == .error || status == .notSignedIn
         button.contentTintColor = isProblem ? NSColor(Theme.color(status)) : nil
@@ -458,7 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         let menu = NSMenu()
-        menu.addItem(withTitle: "Quit Agent Monitor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit Percolator Agent Monitor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
     }
 
